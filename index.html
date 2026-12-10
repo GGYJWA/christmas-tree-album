@@ -402,6 +402,11 @@
       background: var(--accent-soft);
       color: var(--accent-strong);
     }
+    .btn.stop-active {
+      border-color: rgba(248, 113, 113, 0.72);
+      background: rgba(220, 38, 38, 0.24);
+      color: #fee2e2;
+    }
 
     .sliders-grid {
       display: grid;
@@ -1833,11 +1838,11 @@
 
     async function startCamera() {
       if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-        showToast('当前环境不支持摄像头，请使用 HTTPS 网址打开。', 4200);
+        showToast('当前浏览器环境不支持摄像头，请在手机/Mac 浏览器中打开 HTTPS 网址。', 4500);
         return;
       }
       if (state.cameraRunning) {
-        stopCamera();
+        stopCamera(true);
         return;
       }
 
@@ -1851,13 +1856,8 @@
           audio: false
         });
 
+        // Immediately switch UI to active "关闭手势" state BEFORE video.play() so iOS/Android never hang
         mediaStream = stream;
-        webcamEl.srcObject = mediaStream;
-        await webcamEl.play();
-        handCanvas.width = webcamEl.videoWidth || 320;
-        handCanvas.height = webcamEl.videoHeight || 240;
-
-        // Immediately switch UI to active "关闭手势" state so user can close anytime
         state.cameraRunning = true;
         state.previewVisible = true;
         cameraBox.classList.remove('hidden');
@@ -1865,7 +1865,15 @@
         btnTogglePreview.textContent = '🙈 隐藏画面';
         btnCamera.textContent = '⏹️ 关闭手势';
         btnCamera.classList.remove('primary');
+        btnCamera.classList.add('stop-active');
         btnCamera.disabled = false;
+
+        webcamEl.srcObject = mediaStream;
+        webcamEl.onloadedmetadata = () => {
+          handCanvas.width = webcamEl.videoWidth || 320;
+          handCanvas.height = webcamEl.videoHeight || 240;
+        };
+        try { await webcamEl.play(); } catch (playErr) { console.warn('Video play warning:', playErr); }
 
         if (!handLandmarker) {
           setStatus('初始化手势引擎...', 'loading');
@@ -1883,21 +1891,30 @@
           }
         }
 
-        // If user already clicked "关闭手势" while model was initializing, stop here
         if (!state.cameraRunning) return;
 
         setStatus('手势已开启', 'active');
         cameraBadge.textContent = '等待识别手势';
-        showToast('手势识别已就绪：握拳收树 · 张开散开 · 捏合抓照片');
+        showToast('手势识别已开启：握拳收树 · 张开散开 · 捏合抓照片');
       } catch (err) {
-        stopCamera();
+        stopCamera(false);
         const insecure = location.protocol !== 'https:' && location.hostname !== 'localhost' && location.hostname !== '127.0.0.1';
-        showToast(insecure ? '手机/平板浏览器需通过 HTTPS 才能调用摄像头，目前可直接触控体验。' : '无法开启摄像头，请检查权限或关闭其他占用标签页。', 4500);
+        let msg = '无法开启摄像头，请检查权限或关闭其他占用标签页。';
+        if (insecure) {
+          msg = '手机/平板浏览器需通过 HTTPS 网址才能调用摄像头。';
+        } else if (err && (err.name === 'NotFoundError' || err.name === 'DevicesNotFoundError')) {
+          msg = '当前设备未检测到可用摄像头（请在带摄像头的手机/平板/Mac 浏览器打开）。';
+        } else if (err && (err.name === 'NotAllowedError' || err.name === 'PermissionDeniedError')) {
+          msg = '摄像头权限被拒绝，请在浏览器地址栏允许摄像头权限后重试。';
+        } else if (err && (err.name === 'NotReadableError' || err.name === 'TrackStartError')) {
+          msg = '摄像头正被其他软件或标签页占用，请关闭后重试。';
+        }
+        showToast(msg, 4800);
         console.error(err);
       }
     }
 
-    function stopCamera() {
+    function stopCamera(notify = false) {
       state.cameraRunning = false;
       state.handDetected = false;
       if (mediaStream) {
@@ -1910,8 +1927,10 @@
       btnTogglePreview.style.display = 'none';
       btnCamera.disabled = false;
       btnCamera.textContent = '📷 开启手势';
+      btnCamera.classList.remove('stop-active');
       btnCamera.classList.add('primary');
       setStatus('触控模式', '');
+      if (notify) showToast('已关闭手势识别', 1800);
     }
 
     function processHand(now) {
@@ -2039,7 +2058,7 @@
       });
     });
 
-    btnCamera.addEventListener('click', () => state.cameraRunning ? stopCamera() : startCamera());
+    btnCamera.addEventListener('click', () => state.cameraRunning ? stopCamera(true) : startCamera());
     btnTogglePreview.addEventListener('click', () => {
       state.previewVisible = !state.previewVisible;
       cameraBox.classList.toggle('hidden', !state.previewVisible);

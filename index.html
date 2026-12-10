@@ -554,6 +554,7 @@
           <button class="btn" id="btn-upload-photos">上传照片</button>
           <button class="btn" id="btn-upload-music">上传音乐</button>
           <button class="btn" id="btn-music-play">🔇 声音</button>
+          <button class="btn" id="btn-clear-storage" title="清空已保存的照片和音乐">🗑️ 清空素材</button>
         </div>
       </div>
 
@@ -630,7 +631,7 @@
         ribbonGlow: '#9ec5ff',
         starColor: '#f5f9ff',
         snowColor: '#e8f2ff',
-        ornamentColors: [0xd94b54, 0xe8c47a, 0xf1f5f9, 0x93c5fd],
+        ornamentColors: [0xff6b7a, 0xffe27a, 0xffffff, 0x74c7ff],
         frameColor: 0xcbd8ec
       },
       rosegold: {
@@ -642,7 +643,7 @@
         ribbonGlow: '#f2b8c9',
         starColor: '#fff0c2',
         snowColor: '#f7e5c6',
-        ornamentColors: [0xf2d08a, 0xe89eb4, 0xfff3d6, 0xd48b6a],
+        ornamentColors: [0xffe38f, 0xffa6c4, 0xffffff, 0xffb78a],
         frameColor: 0xe6c8a8
       },
       midnight: {
@@ -654,7 +655,7 @@
         ribbonGlow: '#e8c06b',
         starColor: '#ffe9a8',
         snowColor: '#f5d78c',
-        ornamentColors: [0xf0c975, 0xd45b63, 0xf8fafc, 0x7cb0e8],
+        ornamentColors: [0xffe27a, 0xff6e7a, 0xffffff, 0x80cbff],
         frameColor: 0xe0c182
       }
     };
@@ -717,6 +718,7 @@
     const btnUploadPhotos = document.getElementById('btn-upload-photos');
     const btnUploadMusic = document.getElementById('btn-upload-music');
     const btnMusicPlay = document.getElementById('btn-music-play');
+    const btnClearStorage = document.getElementById('btn-clear-storage');
     const speedSlider = document.getElementById('speed-slider');
     const speedVal = document.getElementById('speed-val');
     const brightnessSlider = document.getElementById('brightness-slider');
@@ -1063,15 +1065,12 @@
     treeGroup.add(starTopper);
 
     // =========================================================
-    // 8. Tiny Understated Jewel Micro-Ornaments (Like Reference)
+    // 8. Bright Self-Luminous Jewel Micro-Ornaments (360° Sparkling)
     // =========================================================
-    const ornamentGeo = new THREE.SphereGeometry(0.105, 14, 14);
-    const ornamentMat = new THREE.MeshPhongMaterial({
+    const ornamentGeo = new THREE.SphereGeometry(0.115, 16, 16);
+    const ornamentMat = new THREE.MeshBasicMaterial({
       color: 0xffffff,
-      shininess: 120,
-      specular: 0xffffff,
-      emissive: 0x222222,
-      emissiveIntensity: 0.55
+      toneMapped: false
     });
     const ornamentMesh = new THREE.InstancedMesh(ornamentGeo, ornamentMat, ORNAMENT_COUNT);
     const ornamentData = [];
@@ -1399,6 +1398,155 @@
       }
     }
 
+    // =========================================================
+    // 10b. Local Persistence (IndexedDB for Photos & Music + localStorage for Settings)
+    // =========================================================
+    const DB_NAME = 'StarlightChristmasAlbumDB';
+    const DB_VERSION = 1;
+    const SETTINGS_KEY = 'StarlightChristmasSettingsV1';
+
+    function openMediaDB() {
+      return new Promise((resolve, reject) => {
+        if (!window.indexedDB) { reject(new Error('IndexedDB unavailable')); return; }
+        const req = indexedDB.open(DB_NAME, DB_VERSION);
+        req.onupgradeneeded = (e) => {
+          const db = e.target.result;
+          if (!db.objectStoreNames.contains('photos')) {
+            db.createObjectStore('photos', { keyPath: 'id', autoIncrement: true });
+          }
+          if (!db.objectStoreNames.contains('music')) {
+            db.createObjectStore('music', { keyPath: 'key' });
+          }
+        };
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
+      });
+    }
+
+    async function compressImageForStorage(file) {
+      // Keep crisp quality (max 1200px) while ensuring 60 phone photos stay compact & fast to restore
+      try {
+        const bitmap = await createImageBitmap(file);
+        const maxSide = 1200;
+        let w = bitmap.width, h = bitmap.height;
+        if (w > maxSide || h > maxSide) {
+          const scale = maxSide / Math.max(w, h);
+          w = Math.round(w * scale);
+          h = Math.round(h * scale);
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(bitmap, 0, 0, w, h);
+        bitmap.close();
+        const blob = await new Promise((res) => canvas.toBlob(res, 'image/jpeg', 0.86));
+        return blob || file;
+      } catch {
+        return file;
+      }
+    }
+
+    async function dbSavePhoto(name, blob) {
+      try {
+        const db = await openMediaDB();
+        await new Promise((resolve, reject) => {
+          const tx = db.transaction('photos', 'readwrite');
+          tx.objectStore('photos').add({ name, blob, createdAt: Date.now() });
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => reject(tx.error);
+        });
+      } catch (e) { console.warn('Save photo failed:', e); }
+    }
+
+    async function dbGetAllPhotos() {
+      try {
+        const db = await openMediaDB();
+        return await new Promise((resolve, reject) => {
+          const tx = db.transaction('photos', 'readonly');
+          const req = tx.objectStore('photos').getAll();
+          req.onsuccess = () => resolve(req.result || []);
+          req.onerror = () => reject(req.error);
+        });
+      } catch { return []; }
+    }
+
+    async function dbSaveMusic(name, blob) {
+      try {
+        const db = await openMediaDB();
+        await new Promise((resolve, reject) => {
+          const tx = db.transaction('music', 'readwrite');
+          tx.objectStore('music').put({ key: 'bgm', name, blob, updatedAt: Date.now() });
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => reject(tx.error);
+        });
+      } catch (e) { console.warn('Save music failed:', e); }
+    }
+
+    async function dbGetMusic() {
+      try {
+        const db = await openMediaDB();
+        return await new Promise((resolve, reject) => {
+          const tx = db.transaction('music', 'readonly');
+          const req = tx.objectStore('music').get('bgm');
+          req.onsuccess = () => resolve(req.result || null);
+          req.onerror = () => reject(req.error);
+        });
+      } catch { return null; }
+    }
+
+    async function dbClearAllMedia() {
+      try {
+        const db = await openMediaDB();
+        await new Promise((resolve, reject) => {
+          const tx = db.transaction(['photos', 'music'], 'readwrite');
+          tx.objectStore('photos').clear();
+          tx.objectStore('music').clear();
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => reject(tx.error);
+        });
+      } catch (e) { console.warn('Clear DB failed:', e); }
+    }
+
+    function saveSettings() {
+      try {
+        localStorage.setItem(SETTINGS_KEY, JSON.stringify({
+          theme: state.theme,
+          rotationSpeed: state.rotationSpeed,
+          brightness: state.brightness,
+          ribbonBrightness: state.ribbonBrightness,
+          treeDensity: state.treeDensity,
+          snowBrightness: state.snowBrightness,
+          snowDensity: state.snowDensity,
+          snowSpeed: state.snowSpeed
+        }));
+      } catch {}
+    }
+
+    function addBlobPhotoToScene(blob, cleanName) {
+      const loader = new THREE.TextureLoader();
+      const url = URL.createObjectURL(blob);
+      loader.load(url, (tex) => {
+        tex.colorSpace = THREE.SRGBColorSpace;
+        const img = tex.image;
+        if (img && img.width && img.height) {
+          const targetAspect = 0.98 / 1.22;
+          const imgAspect = img.width / img.height;
+          if (imgAspect > targetAspect) {
+            tex.repeat.set(targetAspect / imgAspect, 1);
+            tex.offset.set((1 - targetAspect / imgAspect) / 2, 0);
+          } else {
+            tex.repeat.set(1, imgAspect / targetAspect);
+            tex.offset.set(0, (1 - imgAspect / targetAspect) / 2);
+          }
+        }
+        const card = buildPhotoCard(tex, cleanName, photoCards.length, photoCards.length + 1);
+        photoGroup.add(card);
+        photoCards.push(card);
+        reflowPhotoCards();
+      });
+    }
+
     function loadDefaultPhotos() {
       clearPhotoCards();
       isUsingDefaultPhotos = true;
@@ -1410,7 +1558,7 @@
       });
     }
 
-    function loadUserPhotos(files) {
+    async function loadUserPhotos(files) {
       if (!files || files.length === 0) return;
       if (isUsingDefaultPhotos) {
         clearPhotoCards();
@@ -1419,43 +1567,23 @@
 
       const remaining = Math.max(0, MAX_PHOTOS - photoCards.length);
       if (remaining === 0) {
-        showToast(`最多支持上传 ${MAX_PHOTOS} 张照片，可刷新页面重新选择`);
+        showToast(`最多支持上传 ${MAX_PHOTOS} 张照片，可点击「清空素材」重新选择`);
         return;
       }
 
       const list = Array.from(files).slice(0, remaining);
-      const loader = new THREE.TextureLoader();
-
-      list.forEach((file) => {
-        const url = URL.createObjectURL(file);
-        loader.load(url, (tex) => {
-          tex.colorSpace = THREE.SRGBColorSpace;
-          const img = tex.image;
-          if (img && img.width && img.height) {
-            const targetAspect = 0.98 / 1.22;
-            const imgAspect = img.width / img.height;
-            if (imgAspect > targetAspect) {
-              tex.repeat.set(targetAspect / imgAspect, 1);
-              tex.offset.set((1 - targetAspect / imgAspect) / 2, 0);
-            } else {
-              tex.repeat.set(1, imgAspect / targetAspect);
-              tex.offset.set(0, (1 - imgAspect / targetAspect) / 2);
-            }
-          }
-          const name = file.name.replace(/\.[^/.]+$/, '');
-          const card = buildPhotoCard(tex, name, photoCards.length, photoCards.length + 1);
-          photoGroup.add(card);
-          photoCards.push(card);
-          reflowPhotoCards();
-        });
-      });
+      for (const file of list) {
+        const cleanName = file.name.replace(/\.[^/.]+$/, '');
+        const storedBlob = await compressImageForStorage(file);
+        addBlobPhotoToScene(storedBlob, cleanName);
+        await dbSavePhoto(cleanName, storedBlob);
+      }
 
       state.focusedPhotoIndex = 0;
       state.photosVisible = true;
       photoGroup.visible = true;
       btnTogglePhotos.textContent = '🖼️ 隐藏相册';
-      const totalAfter = photoCards.length + list.length;
-      showToast(`已载入 ${list.length} 张照片（当前共 ${totalAfter}/${MAX_PHOTOS} 张）✨`);
+      showToast(`已载入并永久保存 ${list.length} 张照片（共 ${Math.min(MAX_PHOTOS, photoCards.length + list.length)}/${MAX_PHOTOS} 张）✨`);
     }
 
     loadDefaultPhotos();
@@ -1905,7 +2033,10 @@
     });
 
     document.querySelectorAll('[data-theme-btn]').forEach((btn) => {
-      btn.addEventListener('click', () => applyTheme(btn.dataset.themeBtn));
+      btn.addEventListener('click', () => {
+        applyTheme(btn.dataset.themeBtn);
+        saveSettings();
+      });
     });
 
     btnCamera.addEventListener('click', () => state.cameraRunning ? stopCamera() : startCamera());
@@ -1926,7 +2057,7 @@
     photoInput.addEventListener('change', (e) => { loadUserPhotos(e.target.files); photoInput.value = ''; });
 
     btnUploadMusic.addEventListener('click', () => musicInput.click());
-    musicInput.addEventListener('change', (e) => {
+    musicInput.addEventListener('change', async (e) => {
       const file = e.target.files && e.target.files[0];
       if (!file) return;
       bgAudio.src = URL.createObjectURL(file);
@@ -1935,14 +2066,29 @@
       state.musicPlaying = true;
       bgAudio.play().catch(() => {});
       btnMusicPlay.textContent = '🔊 播放中';
-      showToast(`已载入音乐：${file.name}`);
+      await dbSaveMusic(file.name, file);
+      showToast(`已载入并永久保存音乐：${file.name}`);
       musicInput.value = '';
     });
     btnMusicPlay.addEventListener('click', toggleMusic);
 
+    btnClearStorage.addEventListener('click', async () => {
+      await dbClearAllMedia();
+      bgAudio.pause();
+      bgAudio.removeAttribute('src');
+      clearInterval(chimeTimer);
+      state.hasCustomAudio = false;
+      state.musicPlaying = false;
+      btnMusicPlay.textContent = '🔇 声音';
+      loadDefaultPhotos();
+      if (state.mode === 'photo') setMode('tree', true);
+      showToast('已清空保存的照片和音乐，恢复默认展示');
+    });
+
     speedSlider.addEventListener('input', (e) => {
       state.rotationSpeed = parseFloat(e.target.value);
       speedVal.textContent = state.rotationSpeed.toFixed(1) + 'x';
+      saveSettings();
     });
     brightnessSlider.addEventListener('input', (e) => {
       state.brightness = parseFloat(e.target.value);
@@ -1952,30 +2098,113 @@
       snowMat.uniforms.uBrightness.value = state.brightness * state.snowBrightness;
       renderer.toneMappingExposure = 1.05 * state.brightness;
       starTopperMat.opacity = Math.min(1.0, 0.98 * state.brightness);
+      saveSettings();
     });
     ribbonSlider.addEventListener('input', (e) => {
       state.ribbonBrightness = parseFloat(e.target.value);
       ribbonVal.textContent = Math.round(state.ribbonBrightness * 100) + '%';
+      saveSettings();
     });
     snowBrightnessSlider.addEventListener('input', (e) => {
       state.snowBrightness = parseFloat(e.target.value);
       snowBrightnessVal.textContent = Math.round(state.snowBrightness * 100) + '%';
       snowMat.uniforms.uBrightness.value = state.brightness * state.snowBrightness;
+      saveSettings();
     });
     treeDensitySlider.addEventListener('input', (e) => {
       state.treeDensity = parseFloat(e.target.value);
       treeDensityVal.textContent = Math.round(state.treeDensity * 100) + '%';
       treeGeo.setDrawRange(0, Math.floor(TREE_COUNT * state.treeDensity));
+      saveSettings();
     });
     snowDensitySlider.addEventListener('input', (e) => {
       state.snowDensity = parseFloat(e.target.value);
       snowDensityVal.textContent = Math.round(state.snowDensity * 100) + '%';
       snowGeo.setDrawRange(0, Math.floor(SNOW_COUNT * state.snowDensity));
+      saveSettings();
     });
     snowSlider.addEventListener('input', (e) => {
       state.snowSpeed = parseFloat(e.target.value);
       snowVal.textContent = state.snowSpeed.toFixed(1) + 'x';
+      saveSettings();
     });
+
+    // Auto-restore saved settings, photos, and music on page open
+    (async function restoreSavedSession() {
+      try {
+        const raw = localStorage.getItem(SETTINGS_KEY);
+        if (raw) {
+          const s = JSON.parse(raw);
+          if (s.theme && THEMES[s.theme]) applyTheme(s.theme, true);
+          if (typeof s.rotationSpeed === 'number') {
+            state.rotationSpeed = s.rotationSpeed;
+            speedSlider.value = s.rotationSpeed;
+            speedVal.textContent = s.rotationSpeed.toFixed(1) + 'x';
+          }
+          if (typeof s.brightness === 'number') {
+            state.brightness = s.brightness;
+            brightnessSlider.value = s.brightness;
+            brightnessVal.textContent = Math.round(s.brightness * 100) + '%';
+            treeMat.uniforms.uBrightness.value = s.brightness;
+            groundMat.uniforms.uBrightness.value = s.brightness;
+            renderer.toneMappingExposure = 1.05 * s.brightness;
+            starTopperMat.opacity = Math.min(1.0, 0.98 * s.brightness);
+          }
+          if (typeof s.ribbonBrightness === 'number') {
+            state.ribbonBrightness = s.ribbonBrightness;
+            ribbonSlider.value = s.ribbonBrightness;
+            ribbonVal.textContent = Math.round(s.ribbonBrightness * 100) + '%';
+          }
+          if (typeof s.treeDensity === 'number') {
+            state.treeDensity = s.treeDensity;
+            treeDensitySlider.value = s.treeDensity;
+            treeDensityVal.textContent = Math.round(s.treeDensity * 100) + '%';
+            treeGeo.setDrawRange(0, Math.floor(TREE_COUNT * s.treeDensity));
+          }
+          if (typeof s.snowBrightness === 'number') {
+            state.snowBrightness = s.snowBrightness;
+            snowBrightnessSlider.value = s.snowBrightness;
+            snowBrightnessVal.textContent = Math.round(s.snowBrightness * 100) + '%';
+          }
+          snowMat.uniforms.uBrightness.value = state.brightness * state.snowBrightness;
+          if (typeof s.snowDensity === 'number') {
+            state.snowDensity = s.snowDensity;
+            snowDensitySlider.value = s.snowDensity;
+            snowDensityVal.textContent = Math.round(s.snowDensity * 100) + '%';
+            snowGeo.setDrawRange(0, Math.floor(SNOW_COUNT * s.snowDensity));
+          }
+          if (typeof s.snowSpeed === 'number') {
+            state.snowSpeed = s.snowSpeed;
+            snowSlider.value = s.snowSpeed;
+            snowVal.textContent = s.snowSpeed.toFixed(1) + 'x';
+          }
+        }
+      } catch {}
+
+      const savedPhotos = await dbGetAllPhotos();
+      const savedMusic = await dbGetMusic();
+      const restoredParts = [];
+
+      if (savedPhotos.length > 0) {
+        clearPhotoCards();
+        isUsingDefaultPhotos = false;
+        savedPhotos.slice(0, MAX_PHOTOS).forEach((item) => {
+          addBlobPhotoToScene(item.blob, item.name);
+        });
+        restoredParts.push(`${savedPhotos.length} 张照片`);
+      }
+
+      if (savedMusic && savedMusic.blob) {
+        bgAudio.src = URL.createObjectURL(savedMusic.blob);
+        state.hasCustomAudio = true;
+        btnMusicPlay.textContent = '🔇 播放音乐';
+        restoredParts.push(`音乐「${savedMusic.name}」`);
+      }
+
+      if (restoredParts.length > 0) {
+        showToast(`已自动恢复上次保存的 ${restoredParts.join(' 和 ')} ✨`, 3200);
+      }
+    })();
 
     window.addEventListener('resize', () => {
       const newDpr = Math.min(window.devicePixelRatio || 1, 2);

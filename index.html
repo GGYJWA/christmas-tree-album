@@ -166,7 +166,8 @@
     /* Clean Screen Mode */
     body.clean-mode .bottom-dock,
     body.clean-mode .status-pill,
-    body.clean-mode .camera-box {
+    body.clean-mode .camera-box,
+    body.clean-mode .intro-greeting {
       opacity: 0 !important;
       pointer-events: none !important;
     }
@@ -552,17 +553,105 @@
     .intro-greeting {
       position: fixed;
       right: max(32px, env(safe-area-inset-right));
-      top: 50%;
+      top: 48%;
       transform: translateY(-50%);
-      z-index: 16;
+      z-index: 14;
       max-width: min(300px, 42vw);
       text-align: left;
-      pointer-events: none;
+      pointer-events: auto;
+      cursor: pointer;
+      padding: 12px 14px;
+      border-radius: 14px;
       opacity: 0;
-      transition: opacity 0.9s ease;
+      transition: opacity 0.7s ease, background 0.25s ease;
+    }
+    .intro-greeting:hover {
+      background: rgba(15, 16, 24, 0.36);
     }
     .intro-greeting.visible {
       opacity: 1;
+    }
+    .intro-greeting.user-hidden {
+      opacity: 0 !important;
+      pointer-events: none !important;
+    }
+    body.intro-playing .intro-greeting {
+      pointer-events: none;
+    }
+    .greeting-edit-hint {
+      margin-top: 8px;
+      font-size: 11px;
+      color: var(--text-muted);
+      opacity: 0;
+      transition: opacity 0.25s ease;
+    }
+    .intro-greeting:hover .greeting-edit-hint {
+      opacity: 0.85;
+    }
+
+    /* Greeting Editor Modal */
+    .greeting-modal-backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 40;
+      background: rgba(2, 5, 14, 0.65);
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+    }
+    .greeting-modal-backdrop.open {
+      display: flex;
+    }
+    .greeting-modal {
+      width: min(92vw, 400px);
+      background: rgba(15, 17, 26, 0.94);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      border-radius: 16px;
+      padding: 18px 20px;
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.65);
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .greeting-modal h3 {
+      font-size: 15px;
+      font-weight: 600;
+      color: var(--accent-strong);
+      letter-spacing: 0.04em;
+    }
+    .greeting-field {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      font-size: 12px;
+      color: var(--text-muted);
+    }
+    .greeting-field input,
+    .greeting-field textarea {
+      width: 100%;
+      background: rgba(255, 255, 255, 0.06);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      border-radius: 10px;
+      padding: 8px 11px;
+      color: var(--text-main);
+      font-family: inherit;
+      font-size: 13px;
+      line-height: 1.55;
+      outline: none;
+      resize: vertical;
+    }
+    .greeting-field input:focus,
+    .greeting-field textarea:focus {
+      border-color: var(--accent);
+    }
+    .greeting-modal-actions {
+      display: flex;
+      justify-content: flex-end;
+      gap: 8px;
+      margin-top: 4px;
     }
     .intro-greeting-title {
       font-family: "Snell Roundhand", "Brush Script MT", "Georgia", serif;
@@ -679,14 +768,34 @@
     <div class="intro-code-body" id="intro-code-body"></div>
   </div>
 
-  <div class="intro-greeting" id="intro-greeting">
-    <div class="intro-greeting-title">Merry Christmas</div>
-    <div class="intro-greeting-to">To: 亲爱的你</div>
-    <div class="intro-greeting-line" data-gline="0">圣诞快乐！</div>
-    <div class="intro-greeting-line" data-gline="1">但愿这个冬天，爱与好运同在，</div>
-    <div class="intro-greeting-line" data-gline="2">在无法预料的未来里，</div>
-    <div class="intro-greeting-line" data-gline="3">我们平安就好。</div>
-    <div class="intro-greeting-line" data-gline="4">祝眉目舒展，顺问冬安。</div>
+  <div class="intro-greeting" id="intro-greeting" title="点击可编辑祝福语">
+    <div class="intro-greeting-title" id="greeting-title-el">Merry Christmas</div>
+    <div class="intro-greeting-to" id="greeting-to-el">To: 亲爱的你</div>
+    <div id="greeting-lines-box"></div>
+    <div class="greeting-edit-hint">点击可编辑祝福语</div>
+  </div>
+
+  <!-- Greeting Editor Modal -->
+  <div class="greeting-modal-backdrop" id="greeting-modal-backdrop">
+    <div class="greeting-modal">
+      <h3>✍️ 编辑圣诞祝福语</h3>
+      <div class="greeting-field">
+        <label for="input-greeting-title">标题</label>
+        <input id="input-greeting-title" type="text" maxlength="40" />
+      </div>
+      <div class="greeting-field">
+        <label for="input-greeting-to">称呼</label>
+        <input id="input-greeting-to" type="text" maxlength="40" />
+      </div>
+      <div class="greeting-field">
+        <label for="input-greeting-body">祝福正文（每行一句）</label>
+        <textarea id="input-greeting-body" rows="5"></textarea>
+      </div>
+      <div class="greeting-modal-actions">
+        <button class="btn" id="btn-greeting-cancel">取消</button>
+        <button class="btn primary" id="btn-greeting-save">保存祝福</button>
+      </div>
+    </div>
   </div>
 
   <button class="skip-intro-btn" id="btn-skip-intro">跳过入场 ›</button>
@@ -734,6 +843,8 @@
           <button class="btn primary" id="btn-camera">📷 开启手势</button>
           <button class="btn" id="btn-toggle-preview" style="display:none;">🙈 隐藏画面</button>
           <button class="btn" id="btn-toggle-photos">🖼️ 隐藏相册</button>
+          <button class="btn" id="btn-toggle-greeting">💌 隐藏祝福</button>
+          <button class="btn" id="btn-edit-greeting">✍️ 编辑祝福</button>
           <button class="btn" id="btn-upload-photos">上传照片</button>
           <button class="btn" id="btn-upload-music">上传音乐</button>
           <button class="btn" id="btn-music-play">🔇 声音</button>
@@ -860,6 +971,10 @@
       snowDensity: 0.85,
       snowSpeed: 1.0,
       photosVisible: true,
+      greetingVisible: true,
+      greetingTitle: 'Merry Christmas',
+      greetingTo: 'To: 亲爱的你',
+      greetingBody: '圣诞快乐！\n但愿这个冬天，爱与好运同在，\n在无法预料的未来里，\n我们平安就好。\n祝眉目舒展，顺问冬安。',
       cameraRunning: false,
       previewVisible: true,
       handDetected: false,
@@ -898,8 +1013,42 @@
     const introCodePanel = document.getElementById('intro-code-panel');
     const introCodeBody = document.getElementById('intro-code-body');
     const introGreeting = document.getElementById('intro-greeting');
-    const introGreetingLines = Array.from(document.querySelectorAll('[data-gline]'));
+    const greetingTitleEl = document.getElementById('greeting-title-el');
+    const greetingToEl = document.getElementById('greeting-to-el');
+    const greetingLinesBox = document.getElementById('greeting-lines-box');
+    const greetingModalBackdrop = document.getElementById('greeting-modal-backdrop');
+    const inputGreetingTitle = document.getElementById('input-greeting-title');
+    const inputGreetingTo = document.getElementById('input-greeting-to');
+    const inputGreetingBody = document.getElementById('input-greeting-body');
+    const btnGreetingCancel = document.getElementById('btn-greeting-cancel');
+    const btnGreetingSave = document.getElementById('btn-greeting-save');
+    const btnToggleGreeting = document.getElementById('btn-toggle-greeting');
+    const btnEditGreeting = document.getElementById('btn-edit-greeting');
     const btnSkipIntro = document.getElementById('btn-skip-intro');
+    let introGreetingLines = [];
+
+    function renderGreetingCard(showAllLines = false) {
+      greetingTitleEl.textContent = state.greetingTitle || 'Merry Christmas';
+      greetingToEl.textContent = state.greetingTo || '';
+      greetingToEl.style.display = state.greetingTo ? 'block' : 'none';
+      const lines = (state.greetingBody || '').split('\n').filter((l) => l.trim().length > 0);
+      greetingLinesBox.innerHTML = '';
+      introGreetingLines = lines.map((line) => {
+        const div = document.createElement('div');
+        div.className = 'intro-greeting-line' + (showAllLines ? ' show' : '');
+        div.textContent = line;
+        greetingLinesBox.appendChild(div);
+        return div;
+      });
+    }
+
+    function updateGreetingVisibility() {
+      const hidden = !state.greetingVisible || state.mode === 'photo';
+      introGreeting.classList.toggle('user-hidden', hidden);
+      btnToggleGreeting.textContent = state.greetingVisible ? '💌 隐藏祝福' : '💌 显示祝福';
+    }
+
+    renderGreetingCard(false);
     const controlPanel = document.getElementById('control-panel');
     const btnCamera = document.getElementById('btn-camera');
     const btnTogglePreview = document.getElementById('btn-toggle-preview');
@@ -1813,7 +1962,11 @@
           treeDensity: state.treeDensity,
           snowBrightness: state.snowBrightness,
           snowDensity: state.snowDensity,
-          snowSpeed: state.snowSpeed
+          snowSpeed: state.snowSpeed,
+          greetingVisible: state.greetingVisible,
+          greetingTitle: state.greetingTitle,
+          greetingTo: state.greetingTo,
+          greetingBody: state.greetingBody
         }));
       } catch {}
     }
@@ -1979,6 +2132,7 @@
       } else {
         photoCaptionEl.classList.remove('show');
       }
+      updateGreetingVisibility();
 
       if (!silent) {
         const labels = { tree: '✊ 聚拢星尘圣诞树', scatter: '🖐️ 星尘已散开', photo: '👌 展示选中照片' };
@@ -2572,8 +2726,9 @@
       document.body.classList.add('intro-playing');
       introCodePanel.classList.add('visible');
       introCodeBody.innerHTML = '<span class="code-cursor"></span>';
+      renderGreetingCard(false);
       introGreeting.classList.remove('visible');
-      introGreetingLines.forEach((el) => el.classList.remove('show'));
+      introGreeting.classList.remove('user-hidden');
       btnSkipIntro.classList.add('visible');
 
       state.mode = 'tree';
@@ -2613,8 +2768,11 @@
       introState.photoReveal = 1;
       document.body.classList.remove('intro-playing');
       introCodePanel.classList.remove('visible');
-      introGreeting.classList.remove('visible');
       btnSkipIntro.classList.remove('visible');
+      // Keep greeting card persistently visible on main page (respecting user hide toggle)
+      renderGreetingCard(true);
+      introGreeting.classList.add('visible');
+      updateGreetingVisibility();
 
       const baseZ = window.innerWidth < 768 ? 26.5 : 23.2;
       camera.position.set(0, 5.8, baseZ);
@@ -2808,12 +2966,44 @@
 
       if (t >= introState.duration - 0.85) {
         introCodePanel.classList.remove('visible');
-        introGreeting.classList.remove('visible');
       }
       if (t >= introState.duration) {
         finishIntroAnimation();
       }
     }
+
+    function openGreetingEditor() {
+      inputGreetingTitle.value = state.greetingTitle;
+      inputGreetingTo.value = state.greetingTo;
+      inputGreetingBody.value = state.greetingBody;
+      greetingModalBackdrop.classList.add('open');
+    }
+
+    btnToggleGreeting.addEventListener('click', () => {
+      state.greetingVisible = !state.greetingVisible;
+      updateGreetingVisibility();
+      saveSettings();
+    });
+    btnEditGreeting.addEventListener('click', openGreetingEditor);
+    introGreeting.addEventListener('click', () => {
+      if (!introState.active) openGreetingEditor();
+    });
+    btnGreetingCancel.addEventListener('click', () => greetingModalBackdrop.classList.remove('open'));
+    greetingModalBackdrop.addEventListener('click', (e) => {
+      if (e.target === greetingModalBackdrop) greetingModalBackdrop.classList.remove('open');
+    });
+    btnGreetingSave.addEventListener('click', () => {
+      state.greetingTitle = inputGreetingTitle.value.trim() || 'Merry Christmas';
+      state.greetingTo = inputGreetingTo.value.trim();
+      state.greetingBody = inputGreetingBody.value.trim() || '圣诞快乐！';
+      state.greetingVisible = true;
+      renderGreetingCard(true);
+      introGreeting.classList.add('visible');
+      updateGreetingVisibility();
+      saveSettings();
+      greetingModalBackdrop.classList.remove('open');
+      showToast('祝福语已保存 ✨');
+    });
 
     btnReplayIntro.addEventListener('click', () => startIntroAnimation());
     btnSkipIntro.addEventListener('click', () => finishIntroAnimation());
@@ -2964,6 +3154,12 @@
             snowSlider.value = s.snowSpeed;
             snowVal.textContent = s.snowSpeed.toFixed(1) + 'x';
           }
+          if (typeof s.greetingTitle === 'string') state.greetingTitle = s.greetingTitle;
+          if (typeof s.greetingTo === 'string') state.greetingTo = s.greetingTo;
+          if (typeof s.greetingBody === 'string') state.greetingBody = s.greetingBody;
+          if (typeof s.greetingVisible === 'boolean') state.greetingVisible = s.greetingVisible;
+          renderGreetingCard(!introState.active);
+          if (!introState.active) updateGreetingVisibility();
         }
       } catch {}
 

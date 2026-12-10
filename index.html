@@ -1871,8 +1871,9 @@
         await loadScriptOnce('./assets/hands/hands.js');
         if (!window.Hands) throw new Error('Hands script loaded but window.Hands missing');
 
+        const baseDir = new URL('./assets/hands/', window.location.href).href;
         const hands = new window.Hands({
-          locateFile: (file) => `./assets/hands/${file}`
+          locateFile: (file) => baseDir + file
         });
         hands.setOptions({
           maxNumHands: 1,
@@ -1881,24 +1882,32 @@
           minTrackingConfidence: 0.5
         });
         hands.onResults(handleHandResults);
-        if (typeof hands.initialize === 'function') {
-          await hands.initialize();
-        }
+
+        // Warm up with a tiny 64x64 canvas via official .send() path so WASM + Lite model + shaders are 100% ready
+        const warmupCanvas = document.createElement('canvas');
+        warmupCanvas.width = 64;
+        warmupCanvas.height = 64;
+        await hands.send({ image: warmupCanvas });
+
         handsInstance = hands;
         handsReady = true;
+        if (!state.cameraRunning) {
+          setStatus('触控模式 · 手势已就绪', '');
+        }
         return handsInstance;
       })();
 
       try {
         return await handsInitPromise;
       } catch (e) {
+        console.error('Hands Lite init failed:', e);
         handsInitPromise = null;
         throw e;
       }
     }
 
     // Start silent background preload right away (300ms after open) so Lite model is ready & cached before user clicks
-    setTimeout(() => { initHandLandmarker(true).catch(() => {}); }, 300);
+    setTimeout(() => { initHandLandmarker(true).catch((e) => console.error('Preload hands failed:', e)); }, 300);
 
     function classifyGesture(lm) {
       const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, (a.z || 0) - (b.z || 0));

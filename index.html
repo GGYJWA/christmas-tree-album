@@ -1165,24 +1165,68 @@
     }
     const ribbonCurve = new THREE.CatmullRomCurve3(ribbonPoints);
 
-    const ribbonCoreGeo = new THREE.TubeGeometry(ribbonCurve, 260, 0.032, 8, false);
-    const ribbonCoreMat = new THREE.MeshBasicMaterial({
-      color: THEMES.silverblue.ribbonColor,
-      transparent: true,
-      opacity: 0.92,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false
-    });
+    // Silky Custom GLSL Shader for Continuous Feathered Spiral Ribbon (Zero setDrawRange flicker!)
+    const ribbonVertexShader = `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `;
+
+    const ribbonFragmentShader = `
+      uniform vec3 uColor;
+      uniform float uOpacity;
+      uniform float uReveal;
+      uniform float uTime;
+      uniform float uIsHalo;
+      varying vec2 vUv;
+
+      void main() {
+        // vUv.x: 0.0 = tree apex (top), 1.0 = tree base (bottom)
+        // Reveal smoothly from bottom (1.0) upward to top (0.0) with a soft feathered glowing comet tip
+        float head = 1.0 - uReveal;
+        float revealMask = smoothstep(head - 0.015, head + 0.055, vUv.x);
+        if (revealMask <= 0.002) discard;
+
+        // Subtle bright comet-head highlight right at the growing tip
+        float tipGlow = exp(-pow((vUv.x - (head + 0.02)) * 22.0, 2.0)) * step(0.02, uReveal) * (1.0 - smoothstep(0.95, 1.0, uReveal));
+
+        // Gentle silk-like shimmer flowing upward along the ribbon
+        float flow = 0.90 + 0.10 * sin(vUv.x * 26.0 + uTime * 2.2);
+
+        // Soft fade at very top & bottom tips so ends never look abruptly cut
+        float endFade = smoothstep(0.0, 0.03, vUv.x) * smoothstep(1.0, 0.96, vUv.x);
+
+        vec3 col = mix(uColor, vec3(1.0), clamp(tipGlow * 0.75 + (1.0 - uIsHalo) * 0.25, 0.0, 1.0));
+        float alpha = uOpacity * revealMask * endFade * flow + tipGlow * 0.35 * uOpacity;
+        gl_FragColor = vec4(col, clamp(alpha, 0.0, 1.0));
+      }
+    `;
+
+    function createRibbonMaterial(hexColor, baseOpacity, isHalo) {
+      return new THREE.ShaderMaterial({
+        uniforms: {
+          uColor: { value: new THREE.Color(hexColor) },
+          uOpacity: { value: baseOpacity },
+          uReveal: { value: 1.0 },
+          uTime: { value: 0.0 },
+          uIsHalo: { value: isHalo ? 1.0 : 0.0 }
+        },
+        vertexShader: ribbonVertexShader,
+        fragmentShader: ribbonFragmentShader,
+        transparent: true,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false
+      });
+    }
+
+    const ribbonCoreGeo = new THREE.TubeGeometry(ribbonCurve, 320, 0.03, 10, false);
+    const ribbonCoreMat = createRibbonMaterial(THEMES.silverblue.ribbonColor, 0.92, false);
     const ribbonCoreMesh = new THREE.Mesh(ribbonCoreGeo, ribbonCoreMat);
 
-    const ribbonHaloGeo = new THREE.TubeGeometry(ribbonCurve, 260, 0.11, 8, false);
-    const ribbonHaloMat = new THREE.MeshBasicMaterial({
-      color: THEMES.silverblue.ribbonGlow,
-      transparent: true,
-      opacity: 0.28,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false
-    });
+    const ribbonHaloGeo = new THREE.TubeGeometry(ribbonCurve, 320, 0.115, 10, false);
+    const ribbonHaloMat = createRibbonMaterial(THEMES.silverblue.ribbonGlow, 0.28, true);
     const ribbonHaloMesh = new THREE.Mesh(ribbonHaloGeo, ribbonHaloMat);
 
     const ribbonGroup = new THREE.Group();
@@ -1889,8 +1933,8 @@
       snowGeo.attributes.color.needsUpdate = true;
 
       // Update spiral ribbon, topper, ornaments, frames
-      ribbonCoreMat.color.set(theme.ribbonColor);
-      ribbonHaloMat.color.set(theme.ribbonGlow);
+      ribbonCoreMat.uniforms.uColor.value.set(theme.ribbonColor);
+      ribbonHaloMat.uniforms.uColor.value.set(theme.ribbonGlow);
       introOrbMat.color.set(theme.ribbonColor);
       starTopperMat.color.set(theme.starColor);
 
@@ -2550,8 +2594,10 @@
       }
       treeGeo.attributes.position.needsUpdate = true;
 
-      ribbonCoreGeo.setDrawRange(0, 0);
-      ribbonHaloGeo.setDrawRange(0, 0);
+      ribbonCoreMat.uniforms.uReveal.value = 0;
+      ribbonHaloMat.uniforms.uReveal.value = 0;
+      ribbonCoreMat.uniforms.uOpacity.value = 0;
+      ribbonHaloMat.uniforms.uOpacity.value = 0;
       groundGeo.setDrawRange(0, 0);
       starTopper.scale.set(0.001, 0.001, 1);
       ornamentMesh.visible = true;
@@ -2584,8 +2630,10 @@
       treeGeo.attributes.position.needsUpdate = true;
       treeGeo.setDrawRange(0, Math.floor(TREE_COUNT * state.treeDensity));
       groundGeo.setDrawRange(0, GROUND_COUNT);
-      ribbonCoreGeo.setDrawRange(0, Infinity);
-      ribbonHaloGeo.setDrawRange(0, Infinity);
+      ribbonCoreMat.uniforms.uReveal.value = 1.0;
+      ribbonHaloMat.uniforms.uReveal.value = 1.0;
+      ribbonCoreMat.uniforms.uOpacity.value = Math.min(1.0, 0.88 * state.ribbonBrightness);
+      ribbonHaloMat.uniforms.uOpacity.value = Math.min(0.6, 0.25 * state.ribbonBrightness);
       ornamentMesh.visible = true;
       photoGroup.visible = state.photosVisible;
       introOrb.visible = false;
@@ -2656,36 +2704,38 @@
         introCodeBody.innerHTML = nextHtml;
       }
 
-      const coreTotalIdx = ribbonCoreGeo.index ? ribbonCoreGeo.index.count : 0;
-      const haloTotalIdx = ribbonHaloGeo.index ? ribbonHaloGeo.index.count : 0;
       const targetTreeCount = Math.floor(TREE_COUNT * state.treeDensity);
 
-      // 2) Act 1 (0.4s - 3.3s): Smooth eased ascending light orb sketching a delicate ribbon trail
+      // 2) Act 1 (0.4s - 3.3s): Smooth eased ascending light orb sketching a silky liquid-light ribbon
       if (t < 3.4) {
         const p = easeInOutCubic(clamp01((t - 0.5) / 2.75));
         const curvePos = ribbonCurve.getPointAt(clamp01(1 - p));
         introOrb.position.copy(curvePos);
         introOrb.visible = t >= 0.35;
         introOrbMat.opacity = clamp01((t - 0.35) * 2.0);
-        const orbSc = 2.1 + Math.sin(t * 7.5) * 0.32;
+        const orbSc = 2.05 + Math.sin(t * 2.6) * 0.14;
         introOrb.scale.set(orbSc, orbSc, 1);
 
-        ribbonCoreMat.opacity = 0.68 * state.ribbonBrightness * clamp01(p * 2.2);
-        ribbonHaloMat.opacity = 0.24 * state.ribbonBrightness * clamp01(p * 2.2);
-        const drawFrac = p * 0.96;
-        ribbonCoreGeo.setDrawRange(Math.floor(coreTotalIdx * (1 - drawFrac)), Math.floor(coreTotalIdx * drawFrac));
-        ribbonHaloGeo.setDrawRange(Math.floor(haloTotalIdx * (1 - drawFrac)), Math.floor(haloTotalIdx * drawFrac));
+        ribbonCoreMat.uniforms.uReveal.value = p;
+        ribbonHaloMat.uniforms.uReveal.value = p;
+        const fadeIn = clamp01(p * 3.0);
+        ribbonCoreMat.uniforms.uOpacity.value = 0.72 * state.ribbonBrightness * fadeIn;
+        ribbonHaloMat.uniforms.uOpacity.value = 0.26 * state.ribbonBrightness * fadeIn;
 
         treeGeo.setDrawRange(0, Math.floor(targetTreeCount * (0.06 + p * 0.14)));
       } else if (t < 4.9) {
         // 3) Act 2 (3.4s - 4.9s): Orb blooms & dissolves smoothly into a swirling stardust cloud
         const u = easeInOutCubic(clamp01((t - 3.4) / 1.5));
         introOrbMat.opacity = Math.max(0, 1 - u * 1.6);
-        introOrb.scale.setScalar(2.2 + u * 2.6);
+        introOrb.scale.setScalar(2.15 + u * 2.2);
         if (introOrbMat.opacity <= 0.01) introOrb.visible = false;
 
-        ribbonCoreMat.opacity = Math.max(0, 0.68 * state.ribbonBrightness * (1 - u * 1.35));
-        ribbonHaloMat.opacity = Math.max(0, 0.24 * state.ribbonBrightness * (1 - u * 1.35));
+        ribbonCoreMat.uniforms.uOpacity.value = Math.max(0, 0.72 * state.ribbonBrightness * (1 - u * 1.35));
+        ribbonHaloMat.uniforms.uOpacity.value = Math.max(0, 0.26 * state.ribbonBrightness * (1 - u * 1.35));
+        if (u > 0.8) {
+          ribbonCoreMat.uniforms.uReveal.value = 0;
+          ribbonHaloMat.uniforms.uReveal.value = 0;
+        }
         treeGeo.setDrawRange(0, Math.floor(targetTreeCount * (0.20 + u * 0.80)));
 
         // Gentle inward gather swirl toward base
@@ -2728,13 +2778,13 @@
         groundGeo.setDrawRange(0, Math.floor(GROUND_COUNT * easeInOutCubic(clamp01((t - 5.1) / 2.2))));
       }
 
-      // 5) Act 4 (6.9s - 8.8s): Silky spiral ribbon trace + elastic starburst topper bloom + smooth ornament/photo orb reveal
+      // 5) Act 4 (6.9s - 8.8s): Silky feathered spiral ribbon trace + elastic starburst topper bloom
       if (t >= 6.9) {
-        const ribP = easeInOutCubic(clamp01((t - 6.9) / 1.35));
-        ribbonCoreGeo.setDrawRange(Math.floor(coreTotalIdx * (1 - ribP)), Math.floor(coreTotalIdx * ribP));
-        ribbonHaloGeo.setDrawRange(Math.floor(haloTotalIdx * (1 - ribP)), Math.floor(haloTotalIdx * ribP));
-        ribbonCoreMat.opacity = Math.min(1.0, 0.88 * ribP * state.ribbonBrightness);
-        ribbonHaloMat.opacity = Math.min(0.6, 0.25 * ribP * state.ribbonBrightness);
+        const ribP = easeInOutCubic(clamp01((t - 6.9) / 1.45));
+        ribbonCoreMat.uniforms.uReveal.value = ribP;
+        ribbonHaloMat.uniforms.uReveal.value = ribP;
+        ribbonCoreMat.uniforms.uOpacity.value = Math.min(1.0, 0.88 * state.ribbonBrightness);
+        ribbonHaloMat.uniforms.uOpacity.value = Math.min(0.6, 0.25 * state.ribbonBrightness);
       }
       if (t >= 7.7) {
         const starP = clamp01((t - 7.7) / 0.85);
@@ -2974,6 +3024,8 @@
       treeMat.uniforms.uTime.value = elapsed;
       groundMat.uniforms.uTime.value = elapsed * 0.7;
       snowMat.uniforms.uTime.value = elapsed * 0.9;
+      ribbonCoreMat.uniforms.uTime.value = elapsed;
+      ribbonHaloMat.uniforms.uTime.value = elapsed;
 
       processHand(now || performance.now());
 
@@ -3017,8 +3069,10 @@
         // 3) Spiral light ribbon fade in/out smoothly on scatter
         const targetRibbon = state.mode === 'tree' ? 1.0 : 0.06;
         ribbonOpacityFactor += (targetRibbon - ribbonOpacityFactor) * 0.08;
-        ribbonCoreMat.opacity = Math.min(1.0, 0.88 * ribbonOpacityFactor * state.ribbonBrightness);
-        ribbonHaloMat.opacity = Math.min(0.6, 0.25 * ribbonOpacityFactor * state.ribbonBrightness);
+        ribbonCoreMat.uniforms.uReveal.value = 1.0;
+        ribbonHaloMat.uniforms.uReveal.value = 1.0;
+        ribbonCoreMat.uniforms.uOpacity.value = Math.min(1.0, 0.88 * ribbonOpacityFactor * state.ribbonBrightness);
+        ribbonHaloMat.uniforms.uOpacity.value = Math.min(0.6, 0.25 * ribbonOpacityFactor * state.ribbonBrightness);
 
         // 4) Starburst gentle breathe
         const starPulse = 3.05 + Math.sin(elapsed * 2.5) * 0.28;

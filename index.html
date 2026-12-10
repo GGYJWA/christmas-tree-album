@@ -579,6 +579,11 @@
           <span class="slider-val" id="snow-brightness-val">120%</span>
         </div>
         <div class="slider-item">
+          <label for="tree-density-slider">树光密度</label>
+          <input id="tree-density-slider" type="range" min="0.15" max="1.0" step="0.05" value="0.85" />
+          <span class="slider-val" id="tree-density-val">85%</span>
+        </div>
+        <div class="slider-item">
           <label for="snow-density-slider">雪量密度</label>
           <input id="snow-density-slider" type="range" min="0.1" max="1.0" step="0.05" value="0.85" />
           <span class="slider-val" id="snow-density-val">85%</span>
@@ -655,7 +660,7 @@
     };
 
     const isMobile = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) || window.innerWidth < 768;
-    const TREE_COUNT = isMobile ? 12000 : 20000;
+    const TREE_COUNT = isMobile ? 14000 : 24000;
     const GROUND_COUNT = isMobile ? 9500 : 16000;
     const SNOW_COUNT = isMobile ? 5500 : 12000;
     const ORNAMENT_COUNT = isMobile ? 24 : 38;
@@ -666,6 +671,7 @@
       rotationSpeed: 0.8,
       brightness: 1.0,
       ribbonBrightness: 1.0,
+      treeDensity: 0.85,
       snowBrightness: 1.2,
       snowDensity: 0.85,
       snowSpeed: 1.0,
@@ -719,6 +725,8 @@
     const ribbonVal = document.getElementById('ribbon-val');
     const snowBrightnessSlider = document.getElementById('snow-brightness-slider');
     const snowBrightnessVal = document.getElementById('snow-brightness-val');
+    const treeDensitySlider = document.getElementById('tree-density-slider');
+    const treeDensityVal = document.getElementById('tree-density-val');
     const snowDensitySlider = document.getElementById('snow-density-slider');
     const snowDensityVal = document.getElementById('snow-density-val');
     const snowSlider = document.getElementById('snow-slider');
@@ -904,6 +912,7 @@
 
     const treeMat = createStardustMaterial();
     const treePoints = new THREE.Points(treeGeo, treeMat);
+    treeGeo.setDrawRange(0, Math.floor(TREE_COUNT * state.treeDensity));
     treeGroup.add(treePoints);
 
     // =========================================================
@@ -1952,6 +1961,11 @@
       state.snowBrightness = parseFloat(e.target.value);
       snowBrightnessVal.textContent = Math.round(state.snowBrightness * 100) + '%';
       snowMat.uniforms.uBrightness.value = state.brightness * state.snowBrightness;
+    });
+    treeDensitySlider.addEventListener('input', (e) => {
+      state.treeDensity = parseFloat(e.target.value);
+      treeDensityVal.textContent = Math.round(state.treeDensity * 100) + '%';
+      treeGeo.setDrawRange(0, Math.floor(TREE_COUNT * state.treeDensity));
     });
     snowDensitySlider.addEventListener('input', (e) => {
       state.snowDensity = parseFloat(e.target.value);

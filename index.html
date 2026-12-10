@@ -1740,13 +1740,15 @@
     // =========================================================
     // 13. MediaPipe Hand Tracking (iOS / Android / Mac)
     // =========================================================
-    // Register Cache-First Service Worker so WASM & model files stay permanently cached locally
+    // Register Cache-First Service Worker so WASM & Lite hand model stay permanently cached locally
     if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
       navigator.serviceWorker.register('./sw.js').catch(() => {});
     }
 
-    let handLandmarker = null;
-    let handLandmarkerPromise = null;
+    let handsInstance = null;
+    let handsReady = false;
+    let handsInitPromise = null;
+    let isSendingFrame = false;
     let mediaStream = null;
     let lastDetectTime = 0;
     let stableGesture = '';
@@ -1759,167 +1761,104 @@
       [13,17],[17,18],[18,19],[19,20],[0,17]
     ];
 
-    const MODEL_CACHE_KEY = 'hand_landmarker_v1_buffer';
-    const isLocalHost = location.hostname === 'localhost' || location.hostname === '127.0.0.1';
-
-    async function dbGetModelBuffer() {
-      try {
-        const db = await openMediaDB();
-        return await new Promise((resolve) => {
-          const tx = db.transaction('music', 'readonly');
-          const req = tx.objectStore('music').get(MODEL_CACHE_KEY);
-          req.onsuccess = () => resolve(req.result ? req.result.buffer : null);
-          req.onerror = () => resolve(null);
-        });
-      } catch { return null; }
+    function loadScriptOnce(src) {
+      return new Promise((resolve, reject) => {
+        if (window.Hands) { resolve(); return; }
+        const existing = document.querySelector(`script[src="${src}"]`);
+        if (existing) {
+          existing.addEventListener('load', () => resolve());
+          existing.addEventListener('error', (e) => reject(e));
+          return;
+        }
+        const s = document.createElement('script');
+        s.src = src;
+        s.async = true;
+        s.onload = () => resolve();
+        s.onerror = (e) => reject(e);
+        document.head.appendChild(s);
+      });
     }
 
-    async function dbSaveModelBuffer(buffer) {
-      try {
-        const db = await openMediaDB();
-        await new Promise((resolve) => {
-          const tx = db.transaction('music', 'readwrite');
-          tx.objectStore('music').put({ key: MODEL_CACHE_KEY, buffer, updatedAt: Date.now() });
-          tx.oncomplete = () => resolve();
-          tx.onerror = () => resolve();
-        });
-      } catch {}
-    }
+    function handleHandResults(results) {
+      if (!state.cameraRunning) return;
+      const now = performance.now();
+      if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
+        const lm = results.multiHandLandmarks[0];
+        state.handDetected = true;
+        drawHandOverlay(lm);
+        const g = classifyGesture(lm);
+        if (g === stableGesture) gestureHoldCount++;
+        else { stableGesture = g; gestureHoldCount = 1; }
 
-    async function fetchWithProgress(url, onProgress) {
-      const resp = await fetch(url);
-      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-      const total = parseInt(resp.headers.get('content-length') || '0', 10);
-      if (!resp.body || !total) {
-        return await resp.arrayBuffer();
-      }
-      const reader = resp.body.getReader();
-      const chunks = [];
-      let loaded = 0;
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        chunks.push(value);
-        loaded += value.length;
-        if (onProgress) onProgress(Math.min(99, Math.round((loaded / total) * 100)));
-      }
-      const out = new Uint8Array(loaded);
-      let offset = 0;
-      for (const c of chunks) { out.set(c, offset); offset += c.length; }
-      return out.buffer;
-    }
+        state.handRotateOffset = ((1 - lm[9].x) - 0.5) * 2.4;
 
-    async function pickFastestWasmBase() {
-      if (isLocalHost) return './assets/wasm';
-      const candidates = [
-        'https://fastly.jsdelivr.net/gh/GGYJWA/christmas-tree-album@main/assets/wasm',
-        'https://gcore.jsdelivr.net/gh/GGYJWA/christmas-tree-album@main/assets/wasm',
-        './assets/wasm'
-      ];
-      try {
-        // Quick HEAD/GET race on the small JS loader to find fastest edge CDN
-        return await Promise.any(candidates.map(async (base) => {
-          const ctrl = new AbortController();
-          const timer = setTimeout(() => ctrl.abort(), 3500);
-          try {
-            const r = await fetch(`${base}/vision_wasm_internal.js`, { method: 'HEAD', signal: ctrl.signal });
-            clearTimeout(timer);
-            if (!r.ok) throw new Error('not ok');
-            return base;
-          } catch (e) {
-            clearTimeout(timer);
-            throw e;
+        if (gestureHoldCount >= 3) {
+          if (g === 'fist') {
+            cameraBadge.textContent = '✊ 握拳 · 收树';
+            setStatus('✊ 握拳收树', 'active');
+            if (state.mode !== 'tree') setMode('tree', true);
+          } else if (g === 'open') {
+            cameraBadge.textContent = '🖐️ 张开 · 散开';
+            setStatus('🖐️ 张开散开', 'active');
+            if (state.mode !== 'scatter') setMode('scatter', true);
+          } else if (g === 'pinch') {
+            cameraBadge.textContent = '👌 捏合 · 抓照片';
+            setStatus('👌 捏合抓照片', 'active');
+            if (now > pinchCooldown) {
+              if (state.mode === 'photo') {
+                state.focusedPhotoIndex = (state.focusedPhotoIndex + 1) % Math.max(photoCards.length, 1);
+              }
+              setMode('photo', true);
+              pinchCooldown = now + 1500;
+            }
+          } else {
+            cameraBadge.textContent = '👋 已检测到手部';
           }
-        }));
-      } catch {
-        return './assets/wasm';
+        }
+      } else {
+        state.handDetected = false;
+        state.handRotateOffset *= 0.9;
+        drawHandOverlay(null);
+        cameraBadge.textContent = '等待识别手势';
       }
-    }
-
-    async function loadCachedModelBuffer(onProgress) {
-      // 1) Instant local IndexedDB hit (<0.15s, zero network!)
-      const cached = await dbGetModelBuffer();
-      if (cached && cached.byteLength > 1000000) {
-        if (onProgress) onProgress(100);
-        return cached;
-      }
-
-      // 2) First-time download: race fast edge mirrors + own GitHub Pages
-      const urls = isLocalHost
-        ? ['./assets/hand_landmarker.task']
-        : [
-            'https://fastly.jsdelivr.net/gh/GGYJWA/christmas-tree-album@main/assets/hand_landmarker.task',
-            'https://gcore.jsdelivr.net/gh/GGYJWA/christmas-tree-album@main/assets/hand_landmarker.task',
-            './assets/hand_landmarker.task'
-          ];
-
-      let buf = null;
-      for (const u of urls) {
-        try {
-          buf = await fetchWithProgress(u, onProgress);
-          if (buf && buf.byteLength > 1000000) break;
-        } catch {}
-      }
-      if (!buf) throw new Error('Model download failed');
-      dbSaveModelBuffer(buf);
-      return buf;
     }
 
     async function initHandLandmarker(silent = false) {
-      if (handLandmarker) return handLandmarker;
-      if (handLandmarkerPromise) return handLandmarkerPromise;
-      if (!silent) setStatus('正在加速加载手势引擎...', 'loading');
+      if (handsReady && handsInstance) return handsInstance;
+      if (handsInitPromise) return handsInitPromise;
+      if (!silent) setStatus('正在加载轻量手势引擎...', 'loading');
 
-      handLandmarkerPromise = (async () => {
-        const [vision, wasmBase, modelBuf] = await Promise.all([
-          import('./assets/vision_bundle.mjs'),
-          pickFastestWasmBase(),
-          loadCachedModelBuffer((pct) => {
-            if (state.cameraRunning && !handLandmarker) {
-              setStatus(`加载手势模型 ${pct}%...`, 'loading');
-              cameraBadge.textContent = `加载模型 ${pct}%`;
-            }
-          })
-        ]);
+      handsInitPromise = (async () => {
+        await loadScriptOnce('./assets/hands/hands.js');
+        if (!window.Hands) throw new Error('Hands script loaded but window.Hands missing');
 
-        const { FilesetResolver, HandLandmarker } = vision;
-        const resolver = await FilesetResolver.forVisionTasks(wasmBase);
-        const modelBytes = new Uint8Array(modelBuf);
-
-        try {
-          handLandmarker = await HandLandmarker.createFromOptions(resolver, {
-            baseOptions: {
-              modelAssetBuffer: modelBytes,
-              delegate: 'GPU'
-            },
-            runningMode: 'VIDEO',
-            numHands: 1,
-            minHandDetectionConfidence: 0.55,
-            minHandPresenceConfidence: 0.55,
-            minTrackingConfidence: 0.5
-          });
-        } catch {
-          handLandmarker = await HandLandmarker.createFromOptions(resolver, {
-            baseOptions: {
-              modelAssetBuffer: modelBytes,
-              delegate: 'CPU'
-            },
-            runningMode: 'VIDEO',
-            numHands: 1
-          });
+        const hands = new window.Hands({
+          locateFile: (file) => `./assets/hands/${file}`
+        });
+        hands.setOptions({
+          maxNumHands: 1,
+          modelComplexity: 0, // Lite model (2MB): ultra-fast on mobile, tablet & Mac
+          minDetectionConfidence: 0.55,
+          minTrackingConfidence: 0.5
+        });
+        hands.onResults(handleHandResults);
+        if (typeof hands.initialize === 'function') {
+          await hands.initialize();
         }
-        return handLandmarker;
+        handsInstance = hands;
+        handsReady = true;
+        return handsInstance;
       })();
 
       try {
-        return await handLandmarkerPromise;
+        return await handsInitPromise;
       } catch (e) {
-        handLandmarkerPromise = null;
+        handsInitPromise = null;
         throw e;
       }
     }
 
-    // Start silent background preload right away (300ms after open) so model is ready before user clicks
+    // Start silent background preload right away (300ms after open) so Lite model is ready & cached before user clicks
     setTimeout(() => { initHandLandmarker(true).catch(() => {}); }, 300);
 
     function classifyGesture(lm) {
@@ -1998,13 +1937,13 @@
         };
         try { await webcamEl.play(); } catch (playErr) { console.warn('Video play warning:', playErr); }
 
-        if (!handLandmarker) {
-          setStatus('初始化手势引擎...', 'loading');
-          cameraBadge.textContent = '正在加载手势模型...';
+        if (!handsReady) {
+          setStatus('初始化轻量手势引擎...', 'loading');
+          cameraBadge.textContent = '加载轻量模型中...';
           try {
             await initHandLandmarker(false);
           } catch (modelErr) {
-            console.error('HandLandmarker init failed:', modelErr);
+            console.error('Hands Lite init failed:', modelErr);
             if (state.cameraRunning) {
               setStatus('模型加载失败 · 可重开', '');
               cameraBadge.textContent = '模型加载失败';
@@ -2057,50 +1996,13 @@
     }
 
     function processHand(now) {
-      if (!state.cameraRunning || !handLandmarker || webcamEl.readyState < 2) return;
-      if (now - lastDetectTime < 62) return;
+      if (!state.cameraRunning || !handsReady || !handsInstance || isSendingFrame || webcamEl.readyState < 2) return;
+      if (now - lastDetectTime < 66) return;
       lastDetectTime = now;
-
-      const res = handLandmarker.detectForVideo(webcamEl, now);
-      if (res.landmarks && res.landmarks.length > 0) {
-        const lm = res.landmarks[0];
-        state.handDetected = true;
-        drawHandOverlay(lm);
-        const g = classifyGesture(lm);
-        if (g === stableGesture) gestureHoldCount++;
-        else { stableGesture = g; gestureHoldCount = 1; }
-
-        state.handRotateOffset = ((1 - lm[9].x) - 0.5) * 2.4;
-
-        if (gestureHoldCount >= 3) {
-          if (g === 'fist') {
-            cameraBadge.textContent = '✊ 握拳 · 收树';
-            setStatus('✊ 握拳收树', 'active');
-            if (state.mode !== 'tree') setMode('tree', true);
-          } else if (g === 'open') {
-            cameraBadge.textContent = '🖐️ 张开 · 散开';
-            setStatus('🖐️ 张开散开', 'active');
-            if (state.mode !== 'scatter') setMode('scatter', true);
-          } else if (g === 'pinch') {
-            cameraBadge.textContent = '👌 捏合 · 抓照片';
-            setStatus('👌 捏合抓照片', 'active');
-            if (now > pinchCooldown) {
-              if (state.mode === 'photo') {
-                state.focusedPhotoIndex = (state.focusedPhotoIndex + 1) % Math.max(photoCards.length, 1);
-              }
-              setMode('photo', true);
-              pinchCooldown = now + 1500;
-            }
-          } else {
-            cameraBadge.textContent = '👋 已检测到手部';
-          }
-        }
-      } else {
-        state.handDetected = false;
-        state.handRotateOffset *= 0.9;
-        drawHandOverlay(null);
-        cameraBadge.textContent = '等待识别手势';
-      }
+      isSendingFrame = true;
+      handsInstance.send({ image: webcamEl }).catch(() => {}).finally(() => {
+        isSendingFrame = false;
+      });
     }
 
     // =========================================================

@@ -486,6 +486,160 @@
 
     .sr-input { display: none; }
 
+    /* Cinematic Opening Intro Overlays (noel.js live code + poetic greeting) */
+    .intro-code-panel {
+      position: fixed;
+      left: max(22px, env(safe-area-inset-left));
+      top: 50%;
+      transform: translateY(-50%);
+      z-index: 16;
+      width: min(290px, 44vw);
+      padding: 14px 16px;
+      border-radius: 14px;
+      background: rgba(10, 12, 18, 0.62);
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      font-family: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+      font-size: 12px;
+      line-height: 1.7;
+      color: rgba(235, 240, 252, 0.88);
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity 0.7s ease, transform 0.7s ease;
+    }
+    .intro-code-panel.visible {
+      opacity: 1;
+    }
+    .intro-code-header {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      margin-bottom: 10px;
+      padding-bottom: 7px;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+      font-size: 11px;
+      color: var(--text-muted);
+    }
+    .code-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      opacity: 0.7;
+    }
+    .intro-code-body {
+      white-space: pre-wrap;
+      min-height: 146px;
+    }
+    .code-kw { color: #c084fc; }
+    .code-fn { color: var(--accent); }
+    .code-str { color: #fde68a; }
+    .code-cm { color: rgba(180, 192, 215, 0.55); font-style: italic; }
+    .code-cursor {
+      display: inline-block;
+      width: 6px;
+      height: 13px;
+      background: var(--accent-strong);
+      vertical-align: -2px;
+      margin-left: 2px;
+      animation: blink 0.75s step-end infinite;
+    }
+    @keyframes blink {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0; }
+    }
+
+    .intro-greeting {
+      position: fixed;
+      right: max(32px, env(safe-area-inset-right));
+      top: 50%;
+      transform: translateY(-50%);
+      z-index: 16;
+      max-width: min(300px, 42vw);
+      text-align: left;
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity 0.9s ease;
+    }
+    .intro-greeting.visible {
+      opacity: 1;
+    }
+    .intro-greeting-title {
+      font-family: "Snell Roundhand", "Brush Script MT", "Georgia", serif;
+      font-style: italic;
+      font-size: clamp(26px, 3.2vw, 38px);
+      color: var(--accent-strong);
+      text-shadow: 0 0 26px rgba(255, 255, 255, 0.32);
+      margin-bottom: 10px;
+    }
+    .intro-greeting-to {
+      font-size: 13px;
+      letter-spacing: 0.12em;
+      color: var(--accent);
+      margin-bottom: 12px;
+    }
+    .intro-greeting-line {
+      font-size: 13.5px;
+      line-height: 1.95;
+      letter-spacing: 0.06em;
+      color: rgba(248, 249, 255, 0.88);
+      opacity: 0;
+      transform: translateY(6px);
+      transition: opacity 0.7s ease, transform 0.7s ease;
+    }
+    .intro-greeting-line.show {
+      opacity: 1;
+      transform: translateY(0);
+    }
+
+    .skip-intro-btn {
+      position: fixed;
+      right: max(22px, env(safe-area-inset-right));
+      bottom: max(22px, env(safe-area-inset-bottom));
+      z-index: 25;
+      appearance: none;
+      border: 1px solid rgba(255, 255, 255, 0.2);
+      background: rgba(12, 14, 22, 0.72);
+      color: var(--text-main);
+      border-radius: 999px;
+      padding: 7px 15px;
+      font-size: 12px;
+      cursor: pointer;
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.3s ease;
+    }
+    .skip-intro-btn.visible {
+      opacity: 1;
+      pointer-events: auto;
+    }
+
+    body.intro-playing .bottom-dock {
+      opacity: 0 !important;
+      pointer-events: none !important;
+    }
+
+    @media (max-width: 768px) {
+      .intro-code-panel {
+        top: calc(max(18px, env(safe-area-inset-top)) + 64px);
+        left: 14px;
+        transform: none;
+        width: min(230px, 64vw);
+        padding: 10px 12px;
+        font-size: 10.5px;
+      }
+      .intro-greeting {
+        right: 50%;
+        top: auto;
+        bottom: calc(max(22px, env(safe-area-inset-bottom)) + 48px);
+        transform: translateX(50%);
+        max-width: 86vw;
+        text-align: center;
+      }
+    }
+
     @media (max-width: 640px) {
       .top-bar { left: 14px; right: 14px; }
       .camera-box { width: 120px; right: 14px; }
@@ -509,9 +663,33 @@
         <span class="status-dot" id="status-dot"></span>
         <span id="status-text">触控模式</span>
       </div>
+      <button class="clean-btn" id="btn-replay-intro" title="重播入场动画">✨ 重播</button>
       <button class="clean-btn" id="btn-clean">清屏</button>
     </div>
   </header>
+
+  <!-- Cinematic Intro Overlays -->
+  <div class="intro-code-panel" id="intro-code-panel">
+    <div class="intro-code-header">
+      <span class="code-dot" style="background:#f87171;"></span>
+      <span class="code-dot" style="background:#fbbf24;"></span>
+      <span class="code-dot" style="background:#4ade80;"></span>
+      <span style="margin-left:4px;">noel.js</span>
+    </div>
+    <div class="intro-code-body" id="intro-code-body"></div>
+  </div>
+
+  <div class="intro-greeting" id="intro-greeting">
+    <div class="intro-greeting-title">Merry Christmas</div>
+    <div class="intro-greeting-to">To: 亲爱的你</div>
+    <div class="intro-greeting-line" data-gline="0">圣诞快乐！</div>
+    <div class="intro-greeting-line" data-gline="1">但愿这个冬天，爱与好运同在，</div>
+    <div class="intro-greeting-line" data-gline="2">在无法预料的未来里，</div>
+    <div class="intro-greeting-line" data-gline="3">我们平安就好。</div>
+    <div class="intro-greeting-line" data-gline="4">祝眉目舒展，顺问冬安。</div>
+  </div>
+
+  <button class="skip-intro-btn" id="btn-skip-intro">跳过入场 ›</button>
 
   <!-- Floating Camera Preview -->
   <div class="camera-box hidden" id="camera-box">
@@ -715,7 +893,13 @@
     const btnModePhoto = document.getElementById('btn-mode-photo');
     const btnNextPhoto = document.getElementById('btn-next-photo');
     const btnToggleEdit = document.getElementById('btn-toggle-edit');
+    const btnReplayIntro = document.getElementById('btn-replay-intro');
     const btnClean = document.getElementById('btn-clean');
+    const introCodePanel = document.getElementById('intro-code-panel');
+    const introCodeBody = document.getElementById('intro-code-body');
+    const introGreeting = document.getElementById('intro-greeting');
+    const introGreetingLines = Array.from(document.querySelectorAll('[data-gline]'));
+    const btnSkipIntro = document.getElementById('btn-skip-intro');
     const controlPanel = document.getElementById('control-panel');
     const btnCamera = document.getElementById('btn-camera');
     const btnTogglePreview = document.getElementById('btn-toggle-preview');
@@ -1005,6 +1189,20 @@
     ribbonGroup.add(ribbonCoreMesh);
     ribbonGroup.add(ribbonHaloMesh);
     treeGroup.add(ribbonGroup);
+
+    // Ascending Intro Sparkle Orb (spirals upward during opening animation!)
+    const introOrbMat = new THREE.SpriteMaterial({
+      map: createStarburstTexture(),
+      color: THEMES.silverblue.ribbonColor,
+      transparent: true,
+      opacity: 0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false
+    });
+    const introOrb = new THREE.Sprite(introOrbMat);
+    introOrb.scale.set(2.4, 2.4, 1);
+    introOrb.visible = false;
+    treeGroup.add(introOrb);
 
     // =========================================================
     // 7. Delicate Diamond Starburst Topper (Crisp 4-Point + 8-Point Rays)
@@ -1645,6 +1843,7 @@
       // Update spiral ribbon, topper, ornaments, frames
       ribbonCoreMat.color.set(theme.ribbonColor);
       ribbonHaloMat.color.set(theme.ribbonGlow);
+      introOrbMat.color.set(theme.ribbonColor);
       starTopperMat.color.set(theme.starColor);
 
       for (let i = 0; i < ORNAMENT_COUNT; i++) {
@@ -2228,6 +2427,187 @@
       btnClean.textContent = clean ? '退出清屏' : '清屏';
     });
 
+    // =========================================================
+    // 15b. Cinematic Opening Entrance Animation (Code-Synced 3D Choreography)
+    // =========================================================
+    const introState = {
+      active: false,
+      startTime: 0,
+      duration: 10.6
+    };
+
+    const INTRO_CODE_STEPS = [
+      { t: 0.1, html: `<span class="code-cm">// Christmas Eve</span>` },
+      { t: 0.5, html: `<span class="code-kw">const</span> tree = <span class="code-kw">new</span> <span class="code-fn">Pine</span>();` },
+      { t: 1.0, html: `<span class="code-kw">const</span> light = gift.<span class="code-fn">open</span>();` },
+      { t: 1.5, html: `<span class="code-kw">await</span> light.<span class="code-fn">spiral</span>();` },
+      { t: 3.1, html: `<span class="code-kw">const</span> dust = light.<span class="code-fn">scatter</span>();` },
+      { t: 3.9, html: `<span class="code-kw">await</span> dust.<span class="code-fn">gather</span>();` },
+      { t: 4.5, html: `tree.<span class="code-fn">formFrom</span>(dust);` },
+      { t: 6.1, html: `<span class="code-kw">await</span> dust.<span class="code-fn">trace</span>(ribbon);` },
+      { t: 6.8, html: `tree.tip = <span class="code-fn">star</span>(dust);` },
+      { t: 7.5, html: `<span class="code-fn">write</span>(<span class="code-str">"Merry Christmas"</span>);` }
+    ];
+
+    function startIntroAnimation() {
+      introState.active = true;
+      introState.startTime = performance.now();
+      document.body.classList.add('intro-playing');
+      introCodePanel.classList.add('visible');
+      introCodeBody.innerHTML = '<span class="code-cursor"></span>';
+      introGreeting.classList.remove('visible');
+      introGreetingLines.forEach((el) => el.classList.remove('show'));
+      btnSkipIntro.classList.add('visible');
+
+      // Reset 3D scene elements to starting state for dramatic assembly
+      state.mode = 'tree';
+      btnModeTree.classList.add('active');
+      btnModeScatter.classList.remove('active');
+      btnModePhoto.classList.remove('active');
+      photoCaptionEl.classList.remove('show');
+
+      const pArr = treeGeo.attributes.position.array;
+      for (let i = 0; i < TREE_COUNT; i++) {
+        const i3 = i * 3;
+        pArr[i3] = treeTargetScatter[i3] * 1.15;
+        pArr[i3 + 1] = treeTargetScatter[i3 + 1] - 2.0;
+        pArr[i3 + 2] = treeTargetScatter[i3 + 2] * 1.15;
+      }
+      treeGeo.attributes.position.needsUpdate = true;
+
+      ribbonCoreGeo.setDrawRange(0, 0);
+      ribbonHaloGeo.setDrawRange(0, 0);
+      groundGeo.setDrawRange(0, 0);
+      starTopper.scale.set(0.01, 0.01, 1);
+      ornamentMesh.visible = false;
+      photoGroup.visible = false;
+      introOrb.visible = true;
+      introOrbMat.opacity = 1;
+    }
+
+    function finishIntroAnimation() {
+      if (!introState.active) return;
+      introState.active = false;
+      document.body.classList.remove('intro-playing');
+      introCodePanel.classList.remove('visible');
+      introGreeting.classList.remove('visible');
+      btnSkipIntro.classList.remove('visible');
+
+      // Restore full 3D elements cleanly
+      const pArr = treeGeo.attributes.position.array;
+      for (let i = 0; i < TREE_COUNT; i++) {
+        const i3 = i * 3;
+        pArr[i3] = treeTargetTree[i3];
+        pArr[i3 + 1] = treeTargetTree[i3 + 1];
+        pArr[i3 + 2] = treeTargetTree[i3 + 2];
+      }
+      treeGeo.attributes.position.needsUpdate = true;
+      treeGeo.setDrawRange(0, Math.floor(TREE_COUNT * state.treeDensity));
+      groundGeo.setDrawRange(0, GROUND_COUNT);
+      ribbonCoreGeo.setDrawRange(0, Infinity);
+      ribbonHaloGeo.setDrawRange(0, Infinity);
+      ornamentMesh.visible = true;
+      photoGroup.visible = state.photosVisible;
+      introOrb.visible = false;
+      lastMorphMode = 'tree';
+      morphFramesRemaining = 0;
+    }
+
+    function updateIntroAnimation(now) {
+      if (!introState.active) return;
+      const t = (now - introState.startTime) / 1000;
+
+      // 1) Sync live-typed noel.js code lines
+      const visibleLines = INTRO_CODE_STEPS.filter((s) => t >= s.t).map((s) => s.html);
+      introCodeBody.innerHTML = visibleLines.join('\n') + '<span class="code-cursor"></span>';
+
+      // 2) Stage 1 (0.5s - 3.0s): Glowing orb spirals upward from base to top sketching the light ribbon
+      const coreTotalIdx = ribbonCoreGeo.index ? ribbonCoreGeo.index.count : 0;
+      const haloTotalIdx = ribbonHaloGeo.index ? ribbonHaloGeo.index.count : 0;
+      if (t < 3.1) {
+        const p = Math.max(0, Math.min(1, (t - 0.6) / 2.3));
+        // ribbonCurve goes 0=top -> 1=bottom, so reverse (1 - p) to spiral bottom -> top
+        const curvePos = ribbonCurve.getPointAt(Math.max(0, Math.min(1, 1 - p)));
+        introOrb.position.copy(curvePos);
+        introOrb.visible = t >= 0.4;
+        introOrbMat.opacity = Math.min(1, (t - 0.4) * 2.5);
+        const orbSc = 2.0 + Math.sin(t * 10) * 0.35;
+        introOrb.scale.set(orbSc, orbSc, 1);
+
+        // Gently draw a preview shimmer of the ribbon behind the orb
+        ribbonCoreMat.opacity = 0.65 * state.ribbonBrightness;
+        ribbonHaloMat.opacity = 0.22 * state.ribbonBrightness;
+        const drawFrac = p * 0.95;
+        ribbonCoreGeo.setDrawRange(Math.floor(coreTotalIdx * (1 - drawFrac)), Math.floor(coreTotalIdx * drawFrac));
+        ribbonHaloGeo.setDrawRange(Math.floor(haloTotalIdx * (1 - drawFrac)), Math.floor(haloTotalIdx * drawFrac));
+
+        // Keep tree particles faint & sparse during orb solo
+        treeGeo.setDrawRange(0, Math.floor(TREE_COUNT * state.treeDensity * (0.08 + p * 0.14)));
+      } else if (t < 4.4) {
+        // 3) Stage 2 (3.1s - 4.4s): Orb dissolves into swirling dust cloud & gathers
+        const p = (t - 3.1) / 1.3;
+        introOrbMat.opacity = Math.max(0, 1 - p * 1.8);
+        if (introOrbMat.opacity <= 0.01) introOrb.visible = false;
+        ribbonCoreMat.opacity = Math.max(0, 0.65 * (1 - p * 1.4));
+        ribbonHaloMat.opacity = Math.max(0, 0.22 * (1 - p * 1.4));
+        treeGeo.setDrawRange(0, Math.floor(TREE_COUNT * state.treeDensity * (0.22 + p * 0.55)));
+      } else {
+        // 4) Stage 3 (4.4s - 6.6s): Stardust swirls & assembles into the full 3D tree + ground ripples bloom
+        introOrb.visible = false;
+        const formP = Math.min(1, (t - 4.4) / 2.1);
+        treeGeo.setDrawRange(0, Math.floor(TREE_COUNT * state.treeDensity));
+
+        const pArr = treeGeo.attributes.position.array;
+        const lerpK = 0.065 + formP * 0.075;
+        for (let i = 0; i < TREE_COUNT; i++) {
+          const i3 = i * 3;
+          pArr[i3] += (treeTargetTree[i3] - pArr[i3]) * lerpK;
+          pArr[i3 + 1] += (treeTargetTree[i3 + 1] - pArr[i3 + 1]) * lerpK;
+          pArr[i3 + 2] += (treeTargetTree[i3 + 2] - pArr[i3 + 2]) * lerpK;
+        }
+        treeGeo.attributes.position.needsUpdate = true;
+
+        // Ground stardust ripples spread outward
+        groundGeo.setDrawRange(0, Math.floor(GROUND_COUNT * formP));
+      }
+
+      // 5) Stage 4 (6.0s - 7.5s): Luminous spiral ribbon traces full tree + starburst topper blooms + ornaments & photo orbs appear
+      if (t >= 6.0) {
+        const ribP = Math.min(1, (t - 6.0) / 1.1);
+        ribbonCoreGeo.setDrawRange(Math.floor(coreTotalIdx * (1 - ribP)), Math.floor(coreTotalIdx * ribP));
+        ribbonHaloGeo.setDrawRange(Math.floor(haloTotalIdx * (1 - ribP)), Math.floor(haloTotalIdx * ribP));
+        ribbonCoreMat.opacity = Math.min(1.0, 0.88 * ribP * state.ribbonBrightness);
+        ribbonHaloMat.opacity = Math.min(0.6, 0.25 * ribP * state.ribbonBrightness);
+      }
+      if (t >= 6.7) {
+        const starP = Math.min(1, (t - 6.7) / 0.7);
+        const sVal = 3.1 * starP;
+        starTopper.scale.set(sVal, sVal, 1);
+        ornamentMesh.visible = true;
+        photoGroup.visible = state.photosVisible;
+      }
+
+      // 6) Stage 5 (7.4s - 10.6s): Poetic "Merry Christmas" greeting lines fade in gently
+      if (t >= 7.4) {
+        introGreeting.classList.add('visible');
+        introGreetingLines.forEach((el, idx) => {
+          if (t >= 7.6 + idx * 0.36) el.classList.add('show');
+        });
+      }
+
+      // Softly fade out overlays at end & hand over to full interactive mode
+      if (t >= introState.duration - 0.7) {
+        introCodePanel.classList.remove('visible');
+        introGreeting.classList.remove('visible');
+      }
+      if (t >= introState.duration) {
+        finishIntroAnimation();
+      }
+    }
+
+    btnReplayIntro.addEventListener('click', () => startIntroAnimation());
+    btnSkipIntro.addEventListener('click', () => finishIntroAnimation());
+
     document.querySelectorAll('[data-theme-btn]').forEach((btn) => {
       btn.addEventListener('click', () => {
         applyTheme(btn.dataset.themeBtn);
@@ -2437,9 +2817,13 @@
 
       processHand(now || performance.now());
 
+      if (introState.active) {
+        updateIntroAnimation(now || performance.now());
+      }
+
       // 1) Smooth rotation (pause auto-spin while user is actively orbiting with pinched hand)
       if (!state.isDragging && !isHandOrbiting) {
-        const baseSpin = state.mode === 'photo' ? 0.1 : 0.36;
+        const baseSpin = introState.active ? 0.52 : (state.mode === 'photo' ? 0.1 : 0.36);
         const handSpin = state.handDetected && state.mode === 'scatter' ? state.handRotateOffset * 1.15 : 0;
         state.targetRotY += (baseSpin * state.rotationSpeed + handSpin) * dt + state.dragVelocityY;
         state.dragVelocityY *= 0.92;
@@ -2448,36 +2832,38 @@
       state.currentRotX += (state.targetRotX - state.currentRotX) * 0.08;
       treeGroup.rotation.x = state.currentRotX;
 
-      // 2) Morph fine stardust particles ONLY while transitioning (saves 90% CPU when settled!)
-      const desiredMorph = state.mode === 'tree' ? 'tree' : 'scatter';
-      if (desiredMorph !== lastMorphMode) {
-        lastMorphMode = desiredMorph;
-        morphFramesRemaining = 95;
-      }
-      if (morphFramesRemaining > 0) {
-        morphFramesRemaining--;
-        const pAttr = treeGeo.attributes.position;
-        const pArr = pAttr.array;
-        const targetArr = desiredMorph === 'tree' ? treeTargetTree : treeTargetScatter;
-        const lerpK = desiredMorph === 'tree' ? 0.085 : 0.06;
-        for (let i = 0; i < TREE_COUNT; i++) {
-          const i3 = i * 3;
-          pArr[i3] += (targetArr[i3] - pArr[i3]) * lerpK;
-          pArr[i3 + 1] += (targetArr[i3 + 1] - pArr[i3 + 1]) * lerpK;
-          pArr[i3 + 2] += (targetArr[i3 + 2] - pArr[i3 + 2]) * lerpK;
+      if (!introState.active) {
+        // 2) Morph fine stardust particles ONLY while transitioning (saves 90% CPU when settled!)
+        const desiredMorph = state.mode === 'tree' ? 'tree' : 'scatter';
+        if (desiredMorph !== lastMorphMode) {
+          lastMorphMode = desiredMorph;
+          morphFramesRemaining = 95;
         }
-        pAttr.needsUpdate = true;
+        if (morphFramesRemaining > 0) {
+          morphFramesRemaining--;
+          const pAttr = treeGeo.attributes.position;
+          const pArr = pAttr.array;
+          const targetArr = desiredMorph === 'tree' ? treeTargetTree : treeTargetScatter;
+          const lerpK = desiredMorph === 'tree' ? 0.085 : 0.06;
+          for (let i = 0; i < TREE_COUNT; i++) {
+            const i3 = i * 3;
+            pArr[i3] += (targetArr[i3] - pArr[i3]) * lerpK;
+            pArr[i3 + 1] += (targetArr[i3 + 1] - pArr[i3 + 1]) * lerpK;
+            pArr[i3 + 2] += (targetArr[i3 + 2] - pArr[i3 + 2]) * lerpK;
+          }
+          pAttr.needsUpdate = true;
+        }
+
+        // 3) Spiral light ribbon fade in/out smoothly on scatter
+        const targetRibbon = state.mode === 'tree' ? 1.0 : 0.06;
+        ribbonOpacityFactor += (targetRibbon - ribbonOpacityFactor) * 0.08;
+        ribbonCoreMat.opacity = Math.min(1.0, 0.88 * ribbonOpacityFactor * state.ribbonBrightness);
+        ribbonHaloMat.opacity = Math.min(0.6, 0.25 * ribbonOpacityFactor * state.ribbonBrightness);
+
+        // 4) Starburst gentle breathe
+        const starPulse = 3.05 + Math.sin(elapsed * 2.5) * 0.28;
+        starTopper.scale.set(starPulse, starPulse, 1);
       }
-
-      // 3) Spiral light ribbon fade in/out smoothly on scatter
-      const targetRibbon = state.mode === 'tree' ? 1.0 : 0.06;
-      ribbonOpacityFactor += (targetRibbon - ribbonOpacityFactor) * 0.08;
-      ribbonCoreMat.opacity = Math.min(1.0, 0.88 * ribbonOpacityFactor * state.ribbonBrightness);
-      ribbonHaloMat.opacity = Math.min(0.6, 0.25 * ribbonOpacityFactor * state.ribbonBrightness);
-
-      // 4) Starburst gentle breathe
-      const starPulse = 3.05 + Math.sin(elapsed * 2.5) * 0.28;
-      starTopper.scale.set(starPulse, starPulse, 1);
 
       // 5) Micro-ornaments
       for (let i = 0; i < ORNAMENT_COUNT; i++) {
@@ -2553,6 +2939,8 @@
       renderer.render(scene, camera);
     }
 
+    // Launch the cinematic code-synced entrance animation automatically on page open!
+    startIntroAnimation();
     animate(performance.now());
   </script>
 </body>

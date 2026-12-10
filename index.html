@@ -1792,35 +1792,56 @@
     async function fetchModelWithProgress(url, onProgress) {
       const resp = await fetch(url);
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-      const total = parseInt(resp.headers.get('content-length') || '0', 10);
-      if (!resp.body || !total) {
-        return await resp.arrayBuffer();
+      // Fallback to exact bundled size (7,819,066 bytes) if CDN uses chunked encoding without Content-Length
+      const total = parseInt(resp.headers.get('content-length') || '0', 10) || 7819066;
+      if (!resp.body) {
+        if (onProgress) onProgress(50);
+        const buf = await resp.arrayBuffer();
+        if (onProgress) onProgress(100);
+        return buf;
       }
       const reader = resp.body.getReader();
       const chunks = [];
       let loaded = 0;
+      let lastPct = -1;
       while (true) {
         const { done, value } = await reader.read();
         if (done) break;
         chunks.push(value);
         loaded += value.length;
-        if (onProgress) onProgress(Math.min(99, Math.round((loaded / total) * 100)));
+        const pct = Math.min(99, Math.round((loaded / total) * 100));
+        if (pct !== lastPct) {
+          lastPct = pct;
+          if (onProgress) onProgress(pct);
+        }
       }
+      if (onProgress) onProgress(100);
       const out = new Uint8Array(loaded);
       let offset = 0;
       for (const c of chunks) { out.set(c, offset); offset += c.length; }
       return out.buffer;
     }
 
+    let modelLoadStageText = '';
+    function updateModelProgressUI(text, dotState = 'loading') {
+      modelLoadStageText = text;
+      setStatus(text, dotState);
+      if (state.cameraRunning && !handLandmarker) {
+        cameraBadge.textContent = text;
+      }
+    }
+
     async function loadLocalModelBuffer(onProgress) {
       // 1) Instant local IndexedDB hit (<0.15s, zero network!)
       const cached = await dbGetModelBuffer();
       if (cached && cached.byteLength > 1000000) {
-        if (onProgress) onProgress(100);
+        if (onProgress) onProgress(100, true);
         return cached;
       }
-      // 2) Same-origin direct download (no stalling external CDN)
-      const buf = await fetchModelWithProgress('./assets/hand_landmarker.task', onProgress);
+      // 2) Same-origin direct download with live byte progress
+      const buf = await fetchModelWithProgress('./assets/hand_landmarker.task', (pct) => {
+        if (onProgress) onProgress(pct, false);
+      });
       dbSaveModelBuffer(buf);
       return buf;
     }
@@ -1903,24 +1924,29 @@
 
     async function initHandLandmarker(silent = false) {
       if (handLandmarker) return handLandmarker;
-      if (handLandmarkerPromise) return handLandmarkerPromise;
-      if (!silent) setStatus('正在加载手势模型...', 'loading');
+      if (handLandmarkerPromise) {
+        if (!silent && modelLoadStageText) updateModelProgressUI(modelLoadStageText, 'loading');
+        return handLandmarkerPromise;
+      }
+
+      updateModelProgressUI('准备手势模型 0%', 'loading');
 
       handLandmarkerPromise = (async () => {
         const [vision, modelBuf] = await Promise.all([
           import('./assets/vision_bundle.mjs'),
-          loadLocalModelBuffer((pct) => {
-            if (state.cameraRunning && !handLandmarker) {
-              setStatus(`加载手势模型 ${pct}%...`, 'loading');
-              cameraBadge.textContent = `加载模型 ${pct}%`;
+          loadLocalModelBuffer((pct, fromCache) => {
+            if (!handLandmarker) {
+              updateModelProgressUI(fromCache ? '读取本地缓存模型 100%' : `加载手势模型 ${pct}%`, 'loading');
             }
           })
         ]);
 
+        updateModelProgressUI('启动 WASM 引擎中...', 'loading');
         const { FilesetResolver, HandLandmarker } = vision;
         const resolver = await FilesetResolver.forVisionTasks('./assets/wasm');
         const modelBytes = new Uint8Array(modelBuf);
 
+        updateModelProgressUI('编译手势推理图...', 'loading');
         try {
           handLandmarker = await HandLandmarker.createFromOptions(resolver, {
             baseOptions: {
@@ -1944,8 +1970,12 @@
           });
         }
 
-        if (!state.cameraRunning) {
-          setStatus('触控模式 · 手势已就绪', '');
+        modelLoadStageText = '';
+        if (state.cameraRunning) {
+          setStatus('手势已开启', 'active');
+          cameraBadge.textContent = '等待识别手势';
+        } else {
+          setStatus('触控模式 · 手势已就绪', 'active');
         }
         return handLandmarker;
       })();
@@ -1955,11 +1985,14 @@
       } catch (e) {
         console.error('HandLandmarker init failed:', e);
         handLandmarkerPromise = null;
+        modelLoadStageText = '';
+        updateModelProgressUI('手势加载失败 · 点此重试', '');
+        if (!silent) showToast(`手势模型加载失败：${e && e.message ? e.message : '网络超时，请刷新重试'}`, 4500);
         throw e;
       }
     }
 
-    // Start background preload right away so model is cached & warmed up
+    // Start background preload right away so progress is visible immediately
     setTimeout(() => { initHandLandmarker(true).catch(() => {}); }, 400);
 
     function classifyGesture(lm) {

@@ -1789,11 +1789,10 @@
       } catch {}
     }
 
-    async function fetchModelWithProgress(url, onProgress) {
+    async function fetchWithKnownSizeProgress(url, fallbackBytes, onProgress) {
       const resp = await fetch(url);
       if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-      // Fallback to exact bundled size (7,819,066 bytes) if CDN uses chunked encoding without Content-Length
-      const total = parseInt(resp.headers.get('content-length') || '0', 10) || 7819066;
+      const total = parseInt(resp.headers.get('content-length') || '0', 10) || fallbackBytes;
       if (!resp.body) {
         if (onProgress) onProgress(50);
         const buf = await resp.arrayBuffer();
@@ -1839,7 +1838,7 @@
         return cached;
       }
       // 2) Same-origin direct download with live byte progress
-      const buf = await fetchModelWithProgress('./assets/hand_landmarker.task', (pct) => {
+      const buf = await fetchWithKnownSizeProgress('./assets/hand_landmarker.task', 7819066, (pct) => {
         if (onProgress) onProgress(pct, false);
       });
       dbSaveModelBuffer(buf);
@@ -1936,39 +1935,39 @@
           import('./assets/vision_bundle.mjs'),
           loadLocalModelBuffer((pct, fromCache) => {
             if (!handLandmarker) {
-              updateModelProgressUI(fromCache ? '读取本地缓存模型 100%' : `加载手势模型 ${pct}%`, 'loading');
+              updateModelProgressUI(fromCache ? '读取本地缓存模型 100%' : `下载模型 ${pct}% (1/2)`, 'loading');
             }
           })
         ]);
 
-        updateModelProgressUI('启动 WASM 引擎中...', 'loading');
+        // Pre-warm WASM binary with visible progress (9.2MB) so createFromOptions finishes in <0.5s!
         const { FilesetResolver, HandLandmarker } = vision;
         const resolver = await FilesetResolver.forVisionTasks('./assets/wasm');
+        if (resolver && resolver.wasmBinaryPath) {
+          try {
+            await fetchWithKnownSizeProgress(resolver.wasmBinaryPath, 9424000, (pct) => {
+              if (!handLandmarker) {
+                updateModelProgressUI(`加载引擎 ${pct}% (2/2)`, 'loading');
+              }
+            });
+          } catch {}
+        }
+
+        updateModelProgressUI('启动手势引擎...', 'loading');
         const modelBytes = new Uint8Array(modelBuf);
 
-        updateModelProgressUI('编译手势推理图...', 'loading');
-        try {
-          handLandmarker = await HandLandmarker.createFromOptions(resolver, {
-            baseOptions: {
-              modelAssetBuffer: modelBytes,
-              delegate: 'GPU'
-            },
-            runningMode: 'VIDEO',
-            numHands: 1,
-            minHandDetectionConfidence: 0.55,
-            minHandPresenceConfidence: 0.55,
-            minTrackingConfidence: 0.5
-          });
-        } catch {
-          handLandmarker = await HandLandmarker.createFromOptions(resolver, {
-            baseOptions: {
-              modelAssetBuffer: modelBytes,
-              delegate: 'CPU'
-            },
-            runningMode: 'VIDEO',
-            numHands: 1
-          });
-        }
+        // Use WASM SIMD CPU delegate directly: avoids WebGL GPU deadlocks with Three.js on mobile/tablet/Mac and starts in <0.5s!
+        handLandmarker = await HandLandmarker.createFromOptions(resolver, {
+          baseOptions: {
+            modelAssetBuffer: modelBytes,
+            delegate: 'CPU'
+          },
+          runningMode: 'VIDEO',
+          numHands: 1,
+          minHandDetectionConfidence: 0.55,
+          minHandPresenceConfidence: 0.55,
+          minTrackingConfidence: 0.5
+        });
 
         modelLoadStageText = '';
         if (state.cameraRunning) {

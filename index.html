@@ -1699,31 +1699,61 @@
         showToast('当前环境不支持摄像头，请使用 HTTPS 网址打开。', 4200);
         return;
       }
+      if (state.cameraRunning) {
+        stopCamera();
+        return;
+      }
+
       try {
         btnCamera.disabled = true;
+        btnCamera.textContent = '⏳ 开启中...';
         setStatus('请求摄像头权限...', 'loading');
-        mediaStream = await navigator.mediaDevices.getUserMedia({
+
+        const stream = await navigator.mediaDevices.getUserMedia({
           video: { facingMode: 'user', width: { ideal: 640 }, height: { ideal: 480 } },
           audio: false
         });
+
+        mediaStream = stream;
         webcamEl.srcObject = mediaStream;
         await webcamEl.play();
         handCanvas.width = webcamEl.videoWidth || 320;
         handCanvas.height = webcamEl.videoHeight || 240;
-        await initHandLandmarker();
 
+        // Immediately switch UI to active "关闭手势" state so user can close anytime
         state.cameraRunning = true;
         state.previewVisible = true;
         cameraBox.classList.remove('hidden');
         btnTogglePreview.style.display = 'inline-flex';
         btnTogglePreview.textContent = '🙈 隐藏画面';
         btnCamera.textContent = '⏹️ 关闭手势';
+        btnCamera.classList.remove('primary');
         btnCamera.disabled = false;
+
+        if (!handLandmarker) {
+          setStatus('初始化手势引擎...', 'loading');
+          cameraBadge.textContent = '正在加载手势模型...';
+          try {
+            await initHandLandmarker(false);
+          } catch (modelErr) {
+            console.error('HandLandmarker init failed:', modelErr);
+            if (state.cameraRunning) {
+              setStatus('模型加载失败 · 可重开', '');
+              cameraBadge.textContent = '模型加载失败';
+              showToast('手势模型初始化失败，请刷新页面重试。', 4000);
+            }
+            return;
+          }
+        }
+
+        // If user already clicked "关闭手势" while model was initializing, stop here
+        if (!state.cameraRunning) return;
+
         setStatus('手势已开启', 'active');
+        cameraBadge.textContent = '等待识别手势';
         showToast('手势识别已就绪：握拳收树 · 张开散开 · 捏合抓照片');
       } catch (err) {
-        btnCamera.disabled = false;
-        setStatus('触控模式', '');
+        stopCamera();
         const insecure = location.protocol !== 'https:' && location.hostname !== 'localhost' && location.hostname !== '127.0.0.1';
         showToast(insecure ? '手机/平板浏览器需通过 HTTPS 才能调用摄像头，目前可直接触控体验。' : '无法开启摄像头，请检查权限或关闭其他占用标签页。', 4500);
         console.error(err);
@@ -1741,7 +1771,9 @@
       handCtx.clearRect(0, 0, handCanvas.width, handCanvas.height);
       cameraBox.classList.add('hidden');
       btnTogglePreview.style.display = 'none';
+      btnCamera.disabled = false;
       btnCamera.textContent = '📷 开启手势';
+      btnCamera.classList.add('primary');
       setStatus('触控模式', '');
     }
 

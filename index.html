@@ -1753,7 +1753,11 @@
     let lastDetectTime = 0;
     let stableGesture = '';
     let gestureHoldCount = 0;
-    let pinchCooldown = 0;
+    let pinchWasActive = false;
+    let pinchReleaseFrames = 0;
+    let lastPinchX = null;
+    let lastPinchY = null;
+    let isHandOrbiting = false;
 
     const HAND_CONNS = [
       [0,1],[1,2],[2,3],[3,4],[0,5],[5,6],[6,7],[7,8],
@@ -1781,7 +1785,6 @@
 
     function handleHandResults(results) {
       if (!state.cameraRunning) return;
-      const now = performance.now();
       if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
         const lm = results.multiHandLandmarks[0];
         state.handDetected = true;
@@ -1790,34 +1793,70 @@
         if (g === stableGesture) gestureHoldCount++;
         else { stableGesture = g; gestureHoldCount = 1; }
 
-        state.handRotateOffset = ((1 - lm[9].x) - 0.5) * 2.4;
+        // Mirrored hand position (0..1)
+        const handX = 1 - lm[9].x;
+        const handY = lm[9].y;
+        state.handRotateOffset = (handX - 0.5) * 2.4;
 
-        if (gestureHoldCount >= 3) {
-          if (g === 'fist') {
-            cameraBadge.textContent = '✊ 握拳 · 收树';
-            setStatus('✊ 握拳收树', 'active');
-            if (state.mode !== 'tree') setMode('tree', true);
-          } else if (g === 'open') {
-            cameraBadge.textContent = '🖐️ 张开 · 散开';
-            setStatus('🖐️ 张开散开', 'active');
-            if (state.mode !== 'scatter') setMode('scatter', true);
-          } else if (g === 'pinch') {
-            cameraBadge.textContent = '👌 捏合 · 抓照片';
-            setStatus('👌 捏合抓照片', 'active');
-            if (now > pinchCooldown) {
-              if (state.mode === 'photo') {
-                state.focusedPhotoIndex = (state.focusedPhotoIndex + 1) % Math.max(photoCards.length, 1);
+        if (gestureHoldCount >= 2) {
+          if (g === 'pinch') {
+            pinchReleaseFrames = 0;
+            isHandOrbiting = true;
+
+            // Edge-trigger ONLY on a brand-new pinch (holding pinch will NOT auto-switch photos!)
+            if (!pinchWasActive) {
+              pinchWasActive = true;
+              if (state.mode === 'photo' && photoCards.length > 0) {
+                state.focusedPhotoIndex = (state.focusedPhotoIndex + 1) % photoCards.length;
               }
               setMode('photo', true);
-              pinchCooldown = now + 1500;
+              lastPinchX = handX;
+              lastPinchY = handY;
+            } else if (lastPinchX !== null && lastPinchY !== null) {
+              // While holding pinch, moving hand left/right/up/down smoothly orbits the 3D tree view!
+              const dx = handX - lastPinchX;
+              const dy = handY - lastPinchY;
+              state.targetRotY += dx * 4.2;
+              state.targetRotX = Math.max(-0.28, Math.min(0.58, state.targetRotX + dy * 2.2));
+              lastPinchX = handX;
+              lastPinchY = handY;
             }
+
+            cameraBadge.textContent = '👌 捏合 · 移动手可旋转视角';
+            setStatus('👌 抓取照片 · 移动切换视角', 'active');
           } else {
-            cameraBadge.textContent = '👋 已检测到手部';
+            // Require a few non-pinch frames before allowing next pinch to switch photo
+            pinchReleaseFrames++;
+            if (pinchReleaseFrames >= 4) {
+              pinchWasActive = false;
+              lastPinchX = null;
+              lastPinchY = null;
+            }
+            isHandOrbiting = false;
+
+            if (g === 'fist' && gestureHoldCount >= 3) {
+              cameraBadge.textContent = '✊ 握拳 · 收树';
+              setStatus('✊ 握拳收树', 'active');
+              if (state.mode !== 'tree') setMode('tree', true);
+            } else if (g === 'open' && gestureHoldCount >= 3) {
+              cameraBadge.textContent = '🖐️ 张开 · 散开';
+              setStatus('🖐️ 张开散开', 'active');
+              if (state.mode !== 'scatter') setMode('scatter', true);
+            } else {
+              cameraBadge.textContent = '👋 已检测到手部';
+            }
           }
         }
       } else {
         state.handDetected = false;
         state.handRotateOffset *= 0.9;
+        isHandOrbiting = false;
+        pinchReleaseFrames++;
+        if (pinchReleaseFrames >= 5) {
+          pinchWasActive = false;
+          lastPinchX = null;
+          lastPinchY = null;
+        }
         drawHandOverlay(null);
         cameraBadge.textContent = '等待识别手势';
       }
@@ -2283,8 +2322,8 @@
 
       processHand(now || performance.now());
 
-      // 1) Smooth rotation
-      if (!state.isDragging) {
+      // 1) Smooth rotation (pause auto-spin while user is actively orbiting with pinched hand)
+      if (!state.isDragging && !isHandOrbiting) {
         const baseSpin = state.mode === 'photo' ? 0.1 : 0.36;
         const handSpin = state.handDetected && state.mode === 'scatter' ? state.handRotateOffset * 1.15 : 0;
         state.targetRotY += (baseSpin * state.rotationSpeed + handSpin) * dt + state.dragVelocityY;

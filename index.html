@@ -1139,6 +1139,69 @@
     treeGroup.add(photoGroup);
     const photoCards = [];
     const frameMaterials = [];
+    const orbMaterials = [];
+    let isUsingDefaultPhotos = true;
+    const MAX_PHOTOS = 60;
+
+    // Custom Crystal Photo Orb Shader (shows photo inside a softly edge-glowing glass sphere)
+    const orbVertexShader = `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `;
+
+    const orbFragmentShader = `
+      uniform sampler2D uMap;
+      uniform vec3 uRimColor;
+      uniform float uOpacity;
+      uniform vec2 uRepeat;
+      uniform vec2 uOffset;
+      varying vec2 vUv;
+
+      void main() {
+        vec2 centered = vUv - 0.5;
+        float r = length(centered);
+        if (r > 0.5) discard;
+
+        // Subtle crystal-ball lens bulge so the photo feels encapsulated inside a glass sphere
+        float normR = r / 0.5;
+        float bulge = 1.0 - 0.16 * (1.0 - normR * normR);
+        vec2 photoUv = (centered * bulge + 0.5) * uRepeat + uOffset;
+        vec3 texCol = texture2D(uMap, clamp(photoUv, 0.0, 1.0)).rgb;
+
+        // Soft glossy glass highlight near top-left
+        float spec = exp(-dot(centered - vec2(-0.15, 0.17), centered - vec2(-0.15, 0.17)) * 42.0) * 0.42;
+
+        // Soft glowing luminous rim along the sphere edge (Fresnel-like)
+        float rim = smoothstep(0.62, 0.98, normR);
+        float crispEdge = smoothstep(0.86, 0.97, normR) * (1.0 - smoothstep(0.97, 1.0, normR));
+        vec3 col = texCol * (0.92 + 0.1 * (1.0 - normR)) + uRimColor * (rim * 0.52 + crispEdge * 0.65) + vec3(1.0) * spec;
+
+        // Soft feathered outer edge for dreamy glow
+        float alpha = (1.0 - smoothstep(0.93, 1.0, normR)) * uOpacity;
+        gl_FragColor = vec4(col, alpha);
+      }
+    `;
+
+    function createOrbGlowTexture() {
+      const s = 128;
+      const c = document.createElement('canvas');
+      c.width = s; c.height = s;
+      const ctx = c.getContext('2d');
+      const g = ctx.createRadialGradient(s / 2, s / 2, s * 0.28, s / 2, s / 2, s * 0.5);
+      g.addColorStop(0, 'rgba(255,255,255,0)');
+      g.addColorStop(0.55, 'rgba(255,255,255,0.38)');
+      g.addColorStop(0.78, 'rgba(255,255,255,0.16)');
+      g.addColorStop(1, 'rgba(255,255,255,0)');
+      ctx.fillStyle = g;
+      ctx.fillRect(0, 0, s, s);
+      const t = new THREE.CanvasTexture(c);
+      t.needsUpdate = true;
+      return t;
+    }
+    const orbHaloTex = createOrbGlowTexture();
 
     function createMinimalCardTexture(title, subtitle, bg1, bg2, symbol) {
       const w = 512, h = 620;
@@ -1197,50 +1260,123 @@
       { title: 'Warm Glow', subtitle: '珍藏此刻 · 上传专属照片', bg1: '#261e16', bg2: '#0d0a08', sym: '♡' }
     ];
 
+    function computeCardLayout(index, total) {
+      // Golden-angle spiral distribution around outer perimeter so even 40-60 cards stay airy & never block the tree
+      const goldenAngle = 2.399963229728653;
+      const angle = index * goldenAngle + 0.55;
+      const t = 0.24 + ((index + 0.5) / Math.max(total, 1)) * 0.68;
+      const y = treeBottomY + (1 - t) * treeHeight;
+      const layerOffset = (index % 3) * 0.68;
+      const r = Math.pow(t, 0.94) * treeBaseR + 2.15 + layerOffset;
+
+      const treeP = new THREE.Vector3(Math.cos(angle) * r, y, Math.sin(angle) * r);
+      const scatterR = 7.6 + (index % 4) * 1.65;
+      const scatterP = new THREE.Vector3(
+        Math.cos(angle) * scatterR,
+        ((index % 5) - 2) * 1.55 + 0.4,
+        Math.sin(angle) * scatterR
+      );
+      return { treeP, scatterP };
+    }
+
+    function reflowPhotoCards() {
+      const total = photoCards.length;
+      photoCards.forEach((card, i) => {
+        const { treeP, scatterP } = computeCardLayout(i, total);
+        card.userData.treePos.copy(treeP);
+        card.userData.scatterPos.copy(scatterP);
+      });
+    }
+
     function buildPhotoCard(texture, label, index, total) {
       const card = new THREE.Group();
       const theme = THEMES[state.theme];
 
-      const frameGeo = new THREE.BoxGeometry(1.56, 1.9, 0.035);
+      // 1) Resting state: Edge-glowing crystal memory orb showing the photo inside
+      const orbGroup = new THREE.Group();
+      const orbGeo = new THREE.PlaneGeometry(1.06, 1.06);
+      const orbMat = new THREE.ShaderMaterial({
+        uniforms: {
+          uMap: { value: texture },
+          uRimColor: { value: new THREE.Color(theme.ribbonColor) },
+          uOpacity: { value: 1.0 },
+          uRepeat: { value: new THREE.Vector2(texture.repeat.x, texture.repeat.y) },
+          uOffset: { value: new THREE.Vector2(texture.offset.x, texture.offset.y) }
+        },
+        vertexShader: orbVertexShader,
+        fragmentShader: orbFragmentShader,
+        transparent: true,
+        depthWrite: false
+      });
+      orbMaterials.push(orbMat);
+      const orbMesh = new THREE.Mesh(orbGeo, orbMat);
+      orbGroup.add(orbMesh);
+
+      const haloMat = new THREE.SpriteMaterial({
+        map: orbHaloTex,
+        color: new THREE.Color(theme.ribbonGlow),
+        transparent: true,
+        opacity: 0.65,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false
+      });
+      const haloSprite = new THREE.Sprite(haloMat);
+      haloSprite.scale.set(1.42, 1.42, 1);
+      orbGroup.add(haloSprite);
+      card.add(orbGroup);
+
+      // 2) Focused / Grabbed state: Crisp full framed photo card
+      const fullCardGroup = new THREE.Group();
+      const frameGeo = new THREE.BoxGeometry(1.18, 1.44, 0.03);
       const frameMat = new THREE.MeshStandardMaterial({
         color: theme.frameColor,
         metalness: 0.35,
-        roughness: 0.38
+        roughness: 0.38,
+        transparent: true,
+        opacity: 0.0
       });
       frameMaterials.push(frameMat);
-      card.add(new THREE.Mesh(frameGeo, frameMat));
+      fullCardGroup.add(new THREE.Mesh(frameGeo, frameMat));
 
-      const planeGeo = new THREE.PlaneGeometry(1.48, 1.82);
-      const planeMat = new THREE.MeshBasicMaterial({ map: texture });
+      const planeGeo = new THREE.PlaneGeometry(1.1, 1.36);
+      const planeMat = new THREE.MeshBasicMaterial({
+        map: texture,
+        transparent: true,
+        opacity: 0.0
+      });
       const front = new THREE.Mesh(planeGeo, planeMat);
-      front.position.z = 0.022;
-      card.add(front);
+      front.position.z = 0.02;
+      fullCardGroup.add(front);
 
       const back = new THREE.Mesh(planeGeo, planeMat);
-      back.position.z = -0.022;
+      back.position.z = -0.02;
       back.rotation.y = Math.PI;
-      card.add(back);
+      fullCardGroup.add(back);
 
-      // Orbit gracefully around outer perimeter so the tree silhouette remains crisp
-      const angle = (index / total) * Math.PI * 2 + 0.55;
-      const t = 0.32 + ((index + 0.5) / total) * 0.54;
-      const y = treeBottomY + (1 - t) * treeHeight;
-      const r = Math.pow(t, 0.94) * treeBaseR + 2.35;
+      fullCardGroup.visible = false;
+      fullCardGroup.scale.setScalar(0.5);
+      card.add(fullCardGroup);
 
-      const treeP = new THREE.Vector3(Math.cos(angle) * r, y, Math.sin(angle) * r);
-      const scatterP = new THREE.Vector3(
-        Math.cos(angle) * 8.4,
-        ((index % 3) - 1) * 2.5 + 0.5,
-        Math.sin(angle) * 8.4
-      );
-
+      const { treeP, scatterP } = computeCardLayout(index, total);
       card.position.copy(treeP);
-      card.userData = { label, treePos: treeP, scatterPos: scatterP };
+      card.userData = {
+        label,
+        treePos: treeP,
+        scatterPos: scatterP,
+        orbGroup,
+        orbMat,
+        haloMat,
+        fullCardGroup,
+        frameMat,
+        planeMat,
+        focusBlend: 0
+      };
       return card;
     }
 
     function clearPhotoCards() {
       frameMaterials.length = 0;
+      orbMaterials.length = 0;
       while (photoCards.length > 0) {
         const card = photoCards.pop();
         photoGroup.remove(card);
@@ -1256,6 +1392,7 @@
 
     function loadDefaultPhotos() {
       clearPhotoCards();
+      isUsingDefaultPhotos = true;
       defaultSpecs.forEach((s, i) => {
         const tex = createMinimalCardTexture(s.title, s.subtitle, s.bg1, s.bg2, s.sym);
         const card = buildPhotoCard(tex, `${s.title} · ${s.subtitle}`, i, defaultSpecs.length);
@@ -1266,17 +1403,27 @@
 
     function loadUserPhotos(files) {
       if (!files || files.length === 0) return;
-      const list = Array.from(files).slice(0, 24);
-      clearPhotoCards();
+      if (isUsingDefaultPhotos) {
+        clearPhotoCards();
+        isUsingDefaultPhotos = false;
+      }
+
+      const remaining = Math.max(0, MAX_PHOTOS - photoCards.length);
+      if (remaining === 0) {
+        showToast(`最多支持上传 ${MAX_PHOTOS} 张照片，可刷新页面重新选择`);
+        return;
+      }
+
+      const list = Array.from(files).slice(0, remaining);
       const loader = new THREE.TextureLoader();
 
-      list.forEach((file, idx) => {
+      list.forEach((file) => {
         const url = URL.createObjectURL(file);
         loader.load(url, (tex) => {
           tex.colorSpace = THREE.SRGBColorSpace;
           const img = tex.image;
           if (img && img.width && img.height) {
-            const targetAspect = 1.48 / 1.82;
+            const targetAspect = 0.98 / 1.22;
             const imgAspect = img.width / img.height;
             if (imgAspect > targetAspect) {
               tex.repeat.set(targetAspect / imgAspect, 1);
@@ -1287,9 +1434,10 @@
             }
           }
           const name = file.name.replace(/\.[^/.]+$/, '');
-          const card = buildPhotoCard(tex, name, idx, list.length);
+          const card = buildPhotoCard(tex, name, photoCards.length, photoCards.length + 1);
           photoGroup.add(card);
           photoCards.push(card);
+          reflowPhotoCards();
         });
       });
 
@@ -1297,7 +1445,8 @@
       state.photosVisible = true;
       photoGroup.visible = true;
       btnTogglePhotos.textContent = '🖼️ 隐藏相册';
-      showToast(`已载入 ${list.length} 张照片 ✨`);
+      const totalAfter = photoCards.length + list.length;
+      showToast(`已载入 ${list.length} 张照片（当前共 ${totalAfter}/${MAX_PHOTOS} 张）✨`);
     }
 
     loadDefaultPhotos();
@@ -1362,6 +1511,10 @@
       ornamentMesh.instanceColor.needsUpdate = true;
 
       frameMaterials.forEach((m) => m.color.setHex(theme.frameColor));
+      orbMaterials.forEach((m) => m.uniforms.uRimColor.value.set(theme.ribbonColor));
+      photoCards.forEach((c) => {
+        if (c.userData.haloMat) c.userData.haloMat.color.set(theme.ribbonGlow);
+      });
 
       document.querySelectorAll('[data-theme-btn]').forEach((btn) => {
         btn.classList.toggle('active', btn.dataset.themeBtn === themeKey);
@@ -1865,21 +2018,39 @@
         focusLocalPos.copy(focusWorldPos);
         treeGroup.worldToLocal(focusLocalPos);
 
+        // Auto-adapt resting orb size so even 30-60 photo orbs stay delicate and never block the tree
+        const densityScale = photoCards.length > 24 ? 0.62 : (photoCards.length > 12 ? 0.72 : 0.82);
+
         photoCards.forEach((card, idx) => {
           const isFocused = state.mode === 'photo' && idx === focusedIdx;
+          const ud = card.userData;
+          ud.focusBlend += ((isFocused ? 1 : 0) - ud.focusBlend) * 0.14;
+          const fb = ud.focusBlend;
+
           if (isFocused) {
             card.position.lerp(focusLocalPos, 0.12);
-            card.scale.lerp(tmpScale.set(2.35, 2.35, 2.35), 0.12);
-            card.lookAt(camera.position);
+            card.scale.lerp(tmpScale.set(2.95, 2.95, 2.95), 0.12);
           } else {
-            const tp = state.mode === 'tree' ? card.userData.treePos : card.userData.scatterPos;
+            const tp = state.mode === 'tree' ? ud.treePos : ud.scatterPos;
             tmpVec.copy(tp);
             tmpVec.y += Math.sin(elapsed * 1.2 + idx) * 0.14;
             card.position.lerp(tmpVec, 0.07);
-            const sc = state.mode === 'tree' ? 0.78 : 1.02;
+            const sc = state.mode === 'tree' ? densityScale : densityScale * 1.18;
             card.scale.lerp(tmpScale.set(sc, sc, sc), 0.08);
-            card.lookAt(camera.position);
           }
+
+          // Smooth cross-morph between edge-glowing photo orb (fb=0) and full framed card (fb=1)
+          ud.orbGroup.visible = fb < 0.96;
+          ud.orbMat.uniforms.uOpacity.value = Math.max(0, 1 - fb * 1.25);
+          ud.haloMat.opacity = Math.max(0, 0.65 * (1 - fb * 1.3));
+          ud.orbGroup.scale.setScalar(1 + fb * 0.25);
+
+          ud.fullCardGroup.visible = fb > 0.04;
+          ud.frameMat.opacity = Math.min(1, fb * 1.2);
+          ud.planeMat.opacity = Math.min(1, fb * 1.2);
+          ud.fullCardGroup.scale.setScalar(0.7 + 0.3 * fb);
+
+          card.lookAt(camera.position);
         });
       }
 

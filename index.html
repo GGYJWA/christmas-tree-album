@@ -602,8 +602,8 @@
       </div>
 
       <div class="hint-line">
-        <span>手势：✊ 握拳收树 · 🖐️ 张开散开并随手旋转 · 👌 捏合抓取照片</span>
-        <span>拖动画面可自由旋转视角</span>
+        <span>手势：✊ 握拳收树 · 🖐️ 张开散开 · 👌 捏合抓照片 · ☝️ 单指控3D视角</span>
+        <span>拖动画面也可自由旋转视角</span>
       </div>
     </div>
   </div>
@@ -1753,8 +1753,8 @@
     let gestureHoldCount = 0;
     let pinchWasActive = false;
     let pinchReleaseFrames = 0;
-    let lastPinchX = null;
-    let lastPinchY = null;
+    let lastPointX = null;
+    let lastPointY = null;
     let isHandOrbiting = false;
 
     const HAND_CONNS = [
@@ -1855,43 +1855,51 @@
         else { stableGesture = g; gestureHoldCount = 1; }
 
         const handX = 1 - lm[9].x;
-        const handY = lm[9].y;
+        const tipX = 1 - lm[8].x;
+        const tipY = lm[8].y;
         state.handRotateOffset = (handX - 0.5) * 2.4;
 
         if (gestureHoldCount >= 2) {
-          if (g === 'pinch') {
-            pinchReleaseFrames = 0;
+          if (g === 'point') {
+            // ☝️ Single index finger: smooth 3D up/down/left/right camera orbit
+            pinchReleaseFrames++;
+            if (pinchReleaseFrames >= 3) pinchWasActive = false;
             isHandOrbiting = true;
 
-            // Edge-trigger ONLY on a brand-new pinch (holding pinch stays locked on current photo)
+            if (lastPointX !== null && lastPointY !== null) {
+              const dx = tipX - lastPointX;
+              const dy = tipY - lastPointY;
+              state.targetRotY += dx * 4.6;
+              state.targetRotX = Math.max(-0.28, Math.min(0.58, state.targetRotX + dy * 2.4));
+            }
+            lastPointX = tipX;
+            lastPointY = tipY;
+
+            cameraBadge.textContent = '☝️ 单指 · 上下左右控视角';
+            setStatus('☝️ 单指操控 3D 视角', 'active');
+          } else if (g === 'pinch') {
+            // 👌 Pinch: pure edge-triggered photo grab (locked on current photo while held)
+            pinchReleaseFrames = 0;
+            isHandOrbiting = false;
+            lastPointX = null;
+            lastPointY = null;
+
             if (!pinchWasActive) {
               pinchWasActive = true;
               if (state.mode === 'photo' && photoCards.length > 0) {
                 state.focusedPhotoIndex = (state.focusedPhotoIndex + 1) % photoCards.length;
               }
               setMode('photo', true);
-              lastPinchX = handX;
-              lastPinchY = handY;
-            } else if (lastPinchX !== null && lastPinchY !== null) {
-              // While holding pinch, moving hand up/down/left/right smoothly orbits the 3D tree view
-              const dx = handX - lastPinchX;
-              const dy = handY - lastPinchY;
-              state.targetRotY += dx * 4.2;
-              state.targetRotX = Math.max(-0.28, Math.min(0.58, state.targetRotX + dy * 2.2));
-              lastPinchX = handX;
-              lastPinchY = handY;
             }
 
-            cameraBadge.textContent = '👌 捏合 · 移动手可旋转视角';
-            setStatus('👌 抓取照片 · 移动切换视角', 'active');
+            cameraBadge.textContent = '👌 捏合 · 锁定照片';
+            setStatus('👌 捏合抓取照片', 'active');
           } else {
             pinchReleaseFrames++;
-            if (pinchReleaseFrames >= 3) {
-              pinchWasActive = false;
-              lastPinchX = null;
-              lastPinchY = null;
-            }
+            if (pinchReleaseFrames >= 3) pinchWasActive = false;
             isHandOrbiting = false;
+            lastPointX = null;
+            lastPointY = null;
 
             if (g === 'fist' && gestureHoldCount >= 2) {
               cameraBadge.textContent = '✊ 握拳 · 收树';
@@ -1910,11 +1918,11 @@
         state.handDetected = false;
         state.handRotateOffset *= 0.9;
         isHandOrbiting = false;
+        lastPointX = null;
+        lastPointY = null;
         pinchReleaseFrames++;
         if (pinchReleaseFrames >= 4) {
           pinchWasActive = false;
-          lastPinchX = null;
-          lastPinchY = null;
         }
         drawHandOverlay(null);
         cameraBadge.textContent = '等待识别手势';
@@ -1999,14 +2007,21 @@
       const wrist = lm[0];
       const palmSize = Math.max(dist(wrist, lm[9]), 0.05);
       const pinchDist = dist(lm[4], lm[8]) / palmSize;
-      const fingers = [[8,6],[12,10],[16,14],[20,18]];
-      let ext = 0;
-      for (const [tip, pip] of fingers) {
-        if (dist(wrist, lm[tip]) > dist(wrist, lm[pip]) * 1.12) ext++;
-      }
-      if (pinchDist < 0.38 && ext >= 1) return 'pinch';
-      if (ext === 0) return 'fist';
-      if (ext >= 3) return 'open';
+
+      const indexExt = dist(wrist, lm[8]) > dist(wrist, lm[6]) * 1.12;
+      const middleExt = dist(wrist, lm[12]) > dist(wrist, lm[10]) * 1.12;
+      const ringExt = dist(wrist, lm[16]) > dist(wrist, lm[14]) * 1.12;
+      const pinkyExt = dist(wrist, lm[20]) > dist(wrist, lm[18]) * 1.12;
+      const extCount = (indexExt ? 1 : 0) + (middleExt ? 1 : 0) + (ringExt ? 1 : 0) + (pinkyExt ? 1 : 0);
+
+      // 👌 Pinch: thumb & index close while at least one other finger is open
+      if (pinchDist < 0.36 && (middleExt || ringExt || pinkyExt)) return 'pinch';
+      // ☝️ Single index finger pointing: only index extended, not pinching thumb
+      if (indexExt && !middleExt && !ringExt && !pinkyExt && pinchDist >= 0.38) return 'point';
+      // ✊ Fist: all four fingers curled
+      if (extCount === 0) return 'fist';
+      // 🖐️ Open palm: 3 or 4 fingers extended
+      if (extCount >= 3) return 'open';
       return 'neutral';
     }
 
